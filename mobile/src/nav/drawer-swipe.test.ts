@@ -2,17 +2,22 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-test('drawer swipe is a non-overlay ancestor and only opens for deliberate right swipes on Chat', () => {
+test('drawer swipe is a non-overlay ancestor, follows the finger, and only opens for deliberate right swipes on Chat', () => {
   const source = readFileSync(new URL('./Drawer.tsx', import.meta.url), 'utf8')
   assert.match(source, /enabled\(!shown && edgeEnabled\)/)
-  assert.match(source, /activeOffsetX\(24\)/)
+  // The edge gesture must move the panel during the drag; without it the screen shows no
+  // response until the finger lifts, which reads as a drawer that never opens.
+  assert.match(source, /onUpdate\(e => \{ x\.value = Math\.min\(0, Math\.max\(-width, -width \+ e\.translationX\)\) \}\)/)
+  assert.match(source, /activeOffsetX\(10\)/)
   assert.match(source, /failOffsetX\(-8\)/)
-  assert.match(source, /failOffsetY\(\[-12, 12\]\)/)
-  assert.match(source, /start\.absoluteX < 20/)
+  assert.match(source, /failOffsetY\(\[-28, 28\]\)/)
+  assert.match(source, /start\.absoluteX < 28/)
   assert.match(source, /start\.absoluteX > screenWidth \/ 2/)
   assert.match(source, /e\.numberOfTouches !== 1 \|\| !start/)
   assert.match(source, /manager\.fail\(\)/)
-  assert.match(source, /e\.translationX >= 60 \|\| e\.velocityX > 350/)
+  // A released drag that misses the threshold springs back instead of leaving the panel open.
+  assert.match(source, /e\.translationX >= Math\.min\(40, width \* 0\.3\) \|\| e\.velocityX > 350/)
+  assert.match(source, /runOnJS\(snapTo\)\(passed \? 0 : -width\)/)
   assert.match(source, /<GestureDetector gesture=\{edgePan\}>\s*<View[^>]*>\{children\}<\/View>/)
   assert.doesNotMatch(source, /styles\.edge/)
   const shell = readFileSync(new URL('./ShellB.tsx', import.meta.url), 'utf8')

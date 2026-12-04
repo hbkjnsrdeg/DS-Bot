@@ -18,6 +18,7 @@ import {
   setBackgroundDeliveryConfig,
   updateBackgroundStatusText,
 } from './notifications-native'
+import { cancelIosNotification, isIosNotificationsAvailable, postIosNotification } from './notifications-ios'
 import { recordNoticeSeen } from './notice-cursor-store.ts'
 
 const onlineHosts = new Set<string>()
@@ -85,7 +86,11 @@ export async function deliverSystemNotice(
     dedupe?: boolean
   },
 ): Promise<boolean> {
-  if (Platform.OS !== 'android' || !isAndroidNotificationsAvailable()) return false
+  // Android posts through its native module; iOS posts a local notification. Both share
+  // the preference, classification and cursor logic below.
+  const androidReady = Platform.OS === 'android' && isAndroidNotificationsAvailable()
+  const iosReady = isIosNotificationsAvailable()
+  if (!androidReady && !iosReady) return false
   return enqueueHostDelivery(options.hostId, async () => {
     const prefs = readNotifyPrefsFromRecord(await readPrefs())
     const appActive = options.appActive ?? (AppState.currentState === 'active')
@@ -113,20 +118,26 @@ export async function deliverSystemNotice(
       preview: prefs.preview,
       hostName: multiHost ? options.hostName : undefined,
     })
-    return postNativeNotification({
+    const payload = {
       tag: classified.tag,
       title: copy.title,
       body: copy.body,
       channel: classified.channel,
-      targetKind: classified.target.kind === 'room' ? 'room' : 'bot',
+      targetKind: (classified.target.kind === 'room' ? 'room' : 'bot') as 'room' | 'bot',
       targetId: classified.target.id,
       hostId: options.hostId,
-    })
+    }
+    return androidReady ? postNativeNotification(payload) : postIosNotification(payload)
   })
 }
 
 export async function clearChatNotifications(hostId: string, target: ChatTarget | null | undefined): Promise<void> {
-  if (Platform.OS !== 'android' || !isAndroidNotificationsAvailable() || !target?.id) return
+  if (!target?.id) return
+  if (isIosNotificationsAvailable()) {
+    await cancelIosNotification(notificationTagFor(hostId, target))
+    return
+  }
+  if (Platform.OS !== 'android' || !isAndroidNotificationsAvailable()) return
   await cancelNotificationTag(notificationTagFor(hostId, target))
 }
 
@@ -194,6 +205,17 @@ export async function syncPushEndpointWithHost(
 }
 
 export async function sendTestNotification(hostId: string): Promise<boolean> {
+  if (isIosNotificationsAvailable()) {
+    return postIosNotification({
+      tag: `${hostId || 'default'}:test`,
+      title: 'DS Bot',
+      body: t('Notifications are working on this phone.'),
+      channel: 'needs_you',
+      targetKind: 'needs',
+      targetId: '',
+      hostId,
+    })
+  }
   if (Platform.OS !== 'android' || !isAndroidNotificationsAvailable()) return false
   await ensureNotificationChannels()
   return postNativeNotification({

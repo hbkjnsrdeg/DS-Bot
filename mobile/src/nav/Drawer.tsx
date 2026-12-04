@@ -55,16 +55,25 @@ export function Drawer({ width, edgeEnabled = true, backOpens = true, content, c
 
   const edgePan = useMemo(() => Gesture.Pan()
     .enabled(!shown && edgeEnabled)
-    .activeOffsetX(24)
+    // 10 instead of 24: the old value needed a long, very straight drag before anything
+    // happened at all, which reads as "the drawer does not open".
+    .activeOffsetX(10)
     .failOffsetX(-8)
-    .failOffsetY([-12, 12])
+    // A wider vertical budget: 12 px failed the gesture for a slightly diagonal swipe.
+    .failOffsetY([-28, 28])
     .onTouchesDown((e, manager) => {
       // Leave the system back edge alone; never claim starts in the right half.
       const start = e.allTouches[0]
-      if (e.numberOfTouches !== 1 || !start || start.absoluteX < 20 || start.absoluteX > screenWidth / 2) manager.fail()
+      if (e.numberOfTouches !== 1 || !start || start.absoluteX < 28 || start.absoluteX > screenWidth / 2) manager.fail()
     })
-    .onEnd(e => { if (e.translationX >= 60 || e.velocityX > 350) runOnJS(open)() }),
-  [shown, edgeEnabled, screenWidth, open])
+    // Follow the finger while dragging. Without this the panel stays at -width until the
+    // finger lifts, so the screen shows no response at all and the drag is given up.
+    .onUpdate(e => { x.value = Math.min(0, Math.max(-width, -width + e.translationX)) })
+    .onEnd(e => {
+      const passed = e.translationX >= Math.min(40, width * 0.3) || e.velocityX > 350
+      runOnJS(snapTo)(passed ? 0 : -width)
+    }),
+  [shown, edgeEnabled, screenWidth, width, snapTo, x])
 
   const drawerPan = useMemo(() => Gesture.Pan()
     .enabled(shown)
