@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BackHandler, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { BackHandler, Pressable, StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated'
 import { ErrorBoundary } from '../ui/error-boundary.tsx'
@@ -15,7 +15,6 @@ export const useDrawer = () => useContext(DrawerCtx)
 // a pan on the panel or a tap on the scrim closes it, and on Chat a single
 // hardware back press opens it while a second press lets the system leave.
 export function Drawer({ width, edgeEnabled = true, backOpens = true, content, children }: { width: number; edgeEnabled?: boolean; backOpens?: boolean | (() => boolean); content: ReactNode; children: ReactNode }) {
-  const { width: screenWidth } = useWindowDimensions()
   const reduced = useReducedMotion()
   const x = useSharedValue(-width)
   const [shown, setShown] = useState(false)
@@ -55,16 +54,15 @@ export function Drawer({ width, edgeEnabled = true, backOpens = true, content, c
 
   const edgePan = useMemo(() => Gesture.Pan()
     .enabled(!shown && edgeEnabled)
-    // 10 instead of 24: the old value needed a long, very straight drag before anything
-    // happened at all, which reads as "the drawer does not open".
-    .activeOffsetX(10)
+    // A deliberate horizontal move activates; anything more vertical fails, so an ordinary
+    // list scroll never turns into a drawer pull.
+    .activeOffsetX(20)
     .failOffsetX(-8)
-    // A wider vertical budget: 12 px failed the gesture for a slightly diagonal swipe.
-    .failOffsetY([-28, 28])
+    .failOffsetY([-30, 30])
     .onTouchesDown((e, manager) => {
-      // Leave the system back edge alone; never claim starts in the right half.
-      const start = e.allTouches[0]
-      if (e.numberOfTouches !== 1 || !start || start.absoluteX < 28 || start.absoluteX > screenWidth / 2) manager.fail()
+      // Where the touch starts no longer matters: a right swipe anywhere on the root chat
+      // opens the drawer, the way the AIHUB client behaves. Only the finger count is checked.
+      if (e.numberOfTouches !== 1) manager.fail()
     })
     // Follow the finger while dragging. Without this the panel stays at -width until the
     // finger lifts, so the screen shows no response at all and the drag is given up.
@@ -73,7 +71,7 @@ export function Drawer({ width, edgeEnabled = true, backOpens = true, content, c
       const passed = e.translationX >= Math.min(40, width * 0.3) || e.velocityX > 350
       runOnJS(snapTo)(passed ? 0 : -width)
     }),
-  [shown, edgeEnabled, screenWidth, width, snapTo, x])
+  [shown, edgeEnabled, width, snapTo, x])
 
   const drawerPan = useMemo(() => Gesture.Pan()
     .enabled(shown)
