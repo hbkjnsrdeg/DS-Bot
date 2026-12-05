@@ -48,6 +48,7 @@ export const CAPABILITIES = [
   'memory',
   'memory-edit',
   'usage-summary',
+  'ocgo-usage',
   'stop-chat',
   'stop-agent',
   'row-meta',
@@ -585,6 +586,20 @@ export function install(rt) {
     const models = view.models.map((model, index) => ({ key: model.key, name: model.name, ...totals(month.filter(row => row[2] === index)) }))
       .filter(model => model.calls > 0 || model.input > 0 || model.output > 0)
     return { botId: bot.id, day: totals(within(24)), week: totals(within(24 * 7)), month: totals(month), models, scanning: view.scanning }
+  }
+
+  // The OpenCode Go readout the computer's own window shows (the dsh-ocgo-usage
+  // plugin's "ocgoUsage" service): the three usage windows and when each resets. The
+  // phone never holds the cookie. Without that plugin there is nothing to show.
+  async function ocgoUsage() {
+    let service
+    try {
+      service = rt.ctx?.get?.('ocgoUsage')
+    } catch {
+      service = undefined
+    }
+    if (service === undefined || typeof service.view !== 'function') return { available: false }
+    return { available: true, ...await service.view() }
   }
 
   // Previews by attachment id, least recently used first; null for a photo sent whole.
@@ -1210,6 +1225,7 @@ export function install(rt) {
       case 'file-download': return fileDownload(body)
       case 'markdown-image': return markdownImage(body, options)
       case 'usage-summary': return usageSummary(body)
+      case 'ocgo-usage': return ocgoUsage()
       case 'memory-edit': return rt.memoryEdit({ ...memoryTarget(body), scope: body.scope, topic: body.topic, text: body.text, next: body.next })
       case 'memory-add': return rt.memoryAdd({ ...memoryTarget(body), scope: body.scope, topic: body.topic, text: body.text })
       default: throw Object.assign(new Error(`Unknown endpoint ${endpoint}`), { code: 'bot/not-found' })

@@ -4,12 +4,14 @@ import { manipulateAsync, SaveFormat } from 'expo-image-manipulator'
 import { useState } from 'react'
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import type { Bot, Room } from '../../connection.ts'
 import { noteInput } from '../../ui/avatar/host.ts'
 import { t } from '../../ui/i18n.ts'
 import { ArrowUpIcon, CloseIcon, PlusIcon, StopIcon } from '../../ui/icons.tsx'
 import { radius, shadow, type as typeScale, type Palette } from '../../ui/tokens.ts'
 import { enterHandler, submitProps } from './composer.enter'
 import { draftTextOf, keepDraftText } from './draft-text.ts'
+import { applyMention, mentionQuery, mentionRows } from './mention.ts'
 
 // A photo ready to send: shown from `uri`, sent as base64 JPEG.
 export interface Photo { uri: string; mediaType: string; data: string }
@@ -27,10 +29,12 @@ async function prepare(asset: ImagePicker.ImagePickerAsset): Promise<Photo> {
 
 // The composer card: min height 44, radius 22 (18 when multi-line), level-1
 // shadow; send is a 36px accent circle. While the Bot runs and the draft is
-// empty a stop button shows instead of send. "+" adds photos when the
-// computer takes them.
-export function Composer({ chatKey, name, running, canStop, canAttach, sends, onSend, onStop, p }: {
+// empty a stop button shows instead of send. "+" opens photos, and "@" — typed or
+// from that menu — offers the Bots to name (mention.ts, the desktop's at-menu).
+const MENTION_ROWS = 6
+export function Composer({ chatKey, name, running, canStop, canAttach, mention, sends, onSend, onStop, p }: {
   chatKey: string; name: string; running: boolean; canStop: boolean; canAttach: boolean
+  mention?: { bots: Bot[]; room?: Room; selfId?: string }
   sends: boolean
   onSend: (text: string, photos: Photo[]) => Promise<void>; onStop: () => void; p: Palette
 }) {
@@ -38,6 +42,7 @@ export function Composer({ chatKey, name, running, canStop, canAttach, sends, on
   const [photos, setPhotos] = useState<Photo[]>([])
   const [preparing, setPreparing] = useState(false)
   const [pickError, setPickError] = useState<string | null>(null)
+  const [menu, setMenu] = useState(false)
   // Float above the home indicator (iOS) or the gesture bar (Android, drawn edge to
   // edge). The matching negative keyboardVerticalOffset in ChatView keeps the card
   // hugging the keyboard.
@@ -48,6 +53,13 @@ export function Composer({ chatKey, name, running, canStop, canAttach, sends, on
   const changeText = (value: string) => {
     keepDraftText(chatKey, value)
     setText(value)
+  }
+  const everyone = t('Everyone here')
+  const typed = mentionQuery(text)
+  const rows = menu || mention === undefined || typed === null ? [] : mentionRows(mention, typed.query, everyone).slice(0, MENTION_ROWS)
+  const pickMention = (insert: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    changeText(applyMention(text, insert))
   }
   // The message shows in the chat at once; the composer is free for the next one.
   const send = () => {
@@ -70,9 +82,34 @@ export function Composer({ chatKey, name, running, canStop, canAttach, sends, on
     } finally { setPreparing(false) }
   }
   const multi = text.includes('\n') || text.length > 80 || photos.length > 0
+  const menuAbove = canAttach || mention !== undefined
   return (
     <View style={{ marginBottom: bottom }}>
       {pickError !== null ? <Text style={[typeScale.small, { color: p.danger, textAlign: 'center', marginBottom: 4 }]}>{pickError}</Text> : null}
+      {menuAbove && menu ? (
+        <View style={[styles.panel, { backgroundColor: p.card, borderColor: p.line2 }]}>
+          {canAttach ? (
+            <Pressable accessibilityRole="button" onPress={() => { setMenu(false); void pick() }} style={styles.panelRow}>
+              <Text style={[typeScale.settingsRow, { color: p.ink }]}>{t('Add photos')}</Text>
+            </Pressable>
+          ) : null}
+          {mention !== undefined ? (
+            <Pressable accessibilityRole="button" onPress={() => { setMenu(false); pickMention('@') }} style={styles.panelRow}>
+              <Text style={[typeScale.settingsRow, { color: p.ink }]}>{t('Mention a Bot')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {rows.length > 0 ? (
+        <View style={[styles.panel, { backgroundColor: p.card, borderColor: p.line2 }]}>
+          {rows.map(row => (
+            <Pressable key={row.id} accessibilityRole="button" accessibilityLabel={row.name} onPress={() => pickMention(row.text)} style={styles.panelRow}>
+              <Text numberOfLines={1} style={[typeScale.settingsRow, { color: p.ink }]}>{row.name}</Text>
+              {row.role === undefined ? null : <Text numberOfLines={1} style={[typeScale.caption, { color: p.ink3, marginLeft: 8, flexShrink: 1 }]}>{row.role}</Text>}
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <View style={[styles.card, { backgroundColor: p.card, borderRadius: multi ? radius.composerLong : radius.composer, borderColor: p.line2 }]}>
         {photos.length > 0 || preparing ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.photos} keyboardShouldPersistTaps="handled">
@@ -89,14 +126,14 @@ export function Composer({ chatKey, name, running, canStop, canAttach, sends, on
           </ScrollView>
         ) : null}
         <View style={styles.line}>
-          {canAttach ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={t('Add photos')} onPress={() => void pick()} hitSlop={6} style={styles.attach}>
+          {menuAbove ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={t('More')} onPress={() => setMenu(open => !open)} hitSlop={6} style={styles.attach}>
               <PlusIcon size={20} color={p.ink2} />
             </Pressable>
           ) : null}
-          <TextInput value={text} onChangeText={next => { noteInput(); changeText(next) }} placeholder={t('Message {name}', { name })} placeholderTextColor={p.ink3}
+          <TextInput value={text} onChangeText={next => { noteInput(); setMenu(false); changeText(next) }} placeholder={t('Message {name}', { name })} placeholderTextColor={p.ink3}
             multiline {...submitProps(sends)} onKeyPress={enterHandler(sends, send)} onSubmitEditing={sends ? send : undefined}
-            style={[styles.input, { color: p.ink, paddingLeft: canAttach ? 2 : 6 }]} accessibilityLabel={t('Message {name}', { name })} />
+            style={[styles.input, { color: p.ink, paddingLeft: menuAbove ? 2 : 6 }]} accessibilityLabel={t('Message {name}', { name })} />
           {running && canStop && !ready
             ? <Pressable accessibilityRole="button" accessibilityLabel={t('Stop')} onPress={onStop} hitSlop={6}
                 style={[styles.send, { backgroundColor: p.accent }]}>
@@ -114,6 +151,8 @@ export function Composer({ chatKey, name, running, canStop, canAttach, sends, on
 
 const styles = StyleSheet.create({
   card: { marginHorizontal: 12, paddingHorizontal: 7.5, paddingVertical: 7.5, borderWidth: 0.5, ...shadow(1) },
+  panel: { marginHorizontal: 12, marginBottom: 6, borderWidth: 0.5, borderRadius: 14, overflow: 'hidden', ...shadow(1) },
+  panelRow: { paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center' },
   line: { flexDirection: 'row', alignItems: 'flex-end' },
   photos: { gap: 8, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 8 },
   photo: { width: 64, height: 64, borderRadius: 12 },

@@ -1339,6 +1339,7 @@ export function install(rt) {
         case 'room-chat':
         case 'file-download':
         case 'usage-summary':
+        case 'ocgo-usage':
         case 'memory-edit':
         case 'memory-add':
           await rt.load()

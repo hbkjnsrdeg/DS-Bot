@@ -16,7 +16,7 @@ import { computerAsksForChat, questionsForChat, viewsForChat } from '../nav/pend
 import { markSeen } from '../team/seen.ts'
 import { messageClock, t } from '../ui/i18n.ts'
 import { ErrorBoundary } from '../ui/error-boundary.tsx'
-import { shadow, useTheme } from '../ui/tokens.ts'
+import { shadow, useTheme, type Palette } from '../ui/tokens.ts'
 import { Avatar, RoomAvatar } from '../ui/marks.tsx'
 import { ArrowDownIcon, FishLogo } from '../ui/icons.tsx'
 import { roomTitle, workPhrase } from '../ui/phrases.ts'
@@ -24,6 +24,7 @@ import { ActionRow, Dock, ViewJumpStrip } from './chat/dock.tsx'
 import { splitChatViews, viewFocusKey, viewReminderLabel } from './chat/inline-views.ts'
 import { learningForChat } from './chat/learning.ts'
 import { Composer, type Photo } from './chat/composer.tsx'
+import { usageLine, type OcgoUsage } from '../team/ocgo-usage.ts'
 import { DocumentView } from './chat/document-view'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
@@ -33,6 +34,8 @@ import { ownWorkOf, workMarkState } from '../team/mark-state.ts'
 // Feed events refresh the chat as things happen; the poll only catches what a
 // dropped event missed, so it runs rarely.
 const POLL_MS = 15_000
+// The computer caches this read for minutes, so a slow poll is enough for a chip.
+const USAGE_POLL_MS = 60_000
 // Room between the composer and an open keyboard; the composer's own bottom margin
 // is the safe area, which the keyboard covers.
 const KEYBOARD_GAP = 6
@@ -683,7 +686,10 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       <Dock questions={questions} sessionId={sessionId} approvals={approvals} learning={learning} secrets={secrets} connectorRequests={connectorRequests} mailRequests={mailRequests} botName={bot?.name} onOpenConnector={connectorId => { if (connectorCanConnectOnMobile(connectorId)) navigation.navigate('Settings', { screen: 'Connectors', params: { focusId: connectorId }, initial: false }) }} btw={btw} handoff={browserHold} views={dockViews} onViewSettled={handleViewSettled} call={call} p={p} expanded={expandedKey} onExpand={setExpandedKey} />
       {fileError ? <Text style={[type.small, { color: p.danger, textAlign: 'center', marginBottom: 4 }]} accessibilityRole="alert">{fileError}</Text> : null}
       {page !== null && loadError !== null ? <Text style={[type.small, { color: p.danger, textAlign: 'center', marginBottom: 4, marginHorizontal: 16 }]} accessibilityRole="alert">{loadError}</Text> : null}
-      <Composer key={chatKey} chatKey={chatKey} name={bot?.name ?? (room && roomTitle(room)) ?? agent?.name ?? ''} running={running} canStop={canStop} canAttach={hello?.capabilities?.includes('send-images') === true} sends={sends} onSend={send} onStop={stop} p={p} />
+      <OcgoChip p={p} />
+      <Composer key={chatKey} chatKey={chatKey} name={bot?.name ?? (room && roomTitle(room)) ?? agent?.name ?? ''} running={running} canStop={canStop} canAttach={hello?.capabilities?.includes('send-images') === true}
+        mention={agent === undefined ? { bots: team?.bots ?? [], ...(room === undefined ? {} : { room }), ...(bot === undefined ? {} : { selfId: bot.id }) } : undefined}
+        sends={sends} onSend={send} onStop={stop} p={p} />
       <Actions visible={menuText !== null} text={menuText ?? ''} p={p}
         onClose={() => setMenuText(null)}
         onSelect={() => { setReaderTitle(null); setReaderText(menuText); setMenuText(null) }} />
@@ -898,6 +904,25 @@ function Streaming({ sessionId, p, flat, maxWidth, inRoom }: { sessionId: string
     })
   }, [onFeed, sessionId])
   return text === '' ? null : <Item item={{ kind: 'bot', text }} p={p} flat={flat} maxWidth={maxWidth} inRoom={inRoom} sessionId={sessionId} />
+}
+
+// The computer's OpenCode Go usage, over the link: the same three percentages its own
+// dock shows, read about as often. Nothing renders when the computer has no such plugin.
+function OcgoChip({ p }: { p: Palette }) {
+  const { call, hello } = useTeam()
+  const known = hello?.capabilities?.includes('ocgo-usage') === true
+  const [view, setView] = useState<OcgoUsage | null>(null)
+  useEffect(() => {
+    if (!known) { setView(null); return }
+    let live = true
+    const read = () => { void call('ocgo-usage').then(next => { if (live) setView(next as OcgoUsage) }).catch(() => {}) }
+    read()
+    const timer = setInterval(read, USAGE_POLL_MS)
+    return () => { live = false; clearInterval(timer) }
+  }, [call, known])
+  const line = usageLine(view)
+  if (line === null) return null
+  return <Text numberOfLines={1} accessibilityRole="text" style={[type.caption, { color: p.ink3, textAlign: 'center', marginBottom: 4, marginHorizontal: 16 }]}>{line}</Text>
 }
 
 const type = { caption: { fontSize: 12, lineHeight: 16 }, small: { fontSize: 13, lineHeight: 18 }, bubble: { fontSize: 16, lineHeight: 24 }, settingsRow: { fontSize: 16, lineHeight: 22 } }
