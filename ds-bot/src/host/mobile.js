@@ -497,7 +497,8 @@ export function install(rt) {
         if (seqGap <= ROOM_PAGE) {
           const deltaPage = await ctx.sessionController.page({
             address: { kind: 'session', sessionId: part.sessionId },
-            ...(agent ? { throughSeq: currentSeq } : {}),
+            // Never omitted: a room chat has no agent cursor, so its tail is looked up.
+            throughSeq: agent ? currentSeq : (await throughSeqOf(part.sessionId)) ?? -1,
             maxMessages: Math.min(ROOM_PAGE, seqGap + 4),
           }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
           const rawEvents = deltaPage.records.map(record => record.event)
