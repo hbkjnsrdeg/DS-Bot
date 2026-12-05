@@ -46,7 +46,13 @@ export function linkCandidates(targets: SavedTargets): LinkTarget[] {
   return list
 }
 
-// The address the live link came up on, for the settings readout.
+// The address the live link came up on, and since when, for the settings readout.
 let active: LinkTarget | null = null
-export const setActiveTarget = (target: LinkTarget | null): void => { active = target }
+let since = 0
+export const setActiveTarget = (target: LinkTarget | null): void => {
+  if (target !== null && active !== null && target.url === active.url) return
+  active = target
+  since = target === null ? 0 : Date.now()
+}
 export const activeTarget = (): LinkTarget | null => active
+export const activeSince = (): number => since

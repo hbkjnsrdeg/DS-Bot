@@ -307,7 +307,9 @@ export function install(rt) {
       try {
         page = await ctx.sessionController.page({
           address: { kind: 'session', sessionId },
-          ...(throughSeq === undefined ? {} : { throughSeq }),
+          // DSH requires this field; -1 reads nothing, which is the honest answer when
+          // the tail is unknown (a cold Session with no live cursor).
+          throughSeq: throughSeq ?? -1,
           ...(beforeSeq === undefined ? {} : { beforeSeq }),
           maxMessages: HISTORY_PAGE,
         }, signal)
@@ -1074,7 +1076,7 @@ export function install(rt) {
         try {
           const probe = await ctx.sessionController.page({
             address: { kind: 'session', sessionId: part.sessionId },
-            ...(knownThroughSeq === undefined ? {} : { throughSeq: knownThroughSeq }),
+            throughSeq: knownThroughSeq ?? -1,
             maxMessages: 1,
           }, signal)
           hasLater = probe.records.length > 0 || probe.hasMore === true
@@ -1089,7 +1091,7 @@ export function install(rt) {
       try {
         const probe = await ctx.sessionController.page({
           address: { kind: 'session', sessionId: part.sessionId },
-          ...(knownThroughSeq === undefined ? {} : { throughSeq: knownThroughSeq }),
+          throughSeq: knownThroughSeq ?? -1,
           maxMessages: 1,
         }, signal)
         const probed = Number.isInteger(probe.cursor) ? probe.cursor : probe.records.at(-1)?.event?.seq

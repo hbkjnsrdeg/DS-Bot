@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LlmError, createAssistantMessage, createSystemMessage, createUserMessage, isContextWindowExceededError } from '@deepseek-ai/dsh-llm'
 import { openTurnAt } from './btw.js'
+import { tailThroughSeq } from './session-tail.js'
 import { AUTO_SWITCH_RESUME_LIMIT, HANDOFF_ACK, HISTORY_SCAN_PAGES, HISTORY_TIMEOUT_MS, isSilentTurnText, LOCAL_AGENT_SESSION_LOST_LIMIT, REPLY_KIND, SOURCE_KIND } from './constants.js'
 import { BLOCKING_CODES, PAUSED_CODES } from './turns.js'
 import { INPUT_CONTENT_BLOCKED, isContentModerationFailure, normalizeFailureCode } from './overload.js'
@@ -5481,6 +5482,7 @@ export function install(rt) {
     while (Number.isInteger(beforeSeq)) {
       const page = await ctx.sessionController.page({
         address: { kind: 'session', sessionId },
+        throughSeq: beforeSeq,
         beforeSeq,
         maxMessages: EARLIER_PAGE,
       }, signal)
@@ -5696,6 +5698,7 @@ export function install(rt) {
       for (let pages = 0; pages < 10; pages += 1) {
         const page = await ctx.sessionController.page({
           address: { kind: 'session', sessionId },
+          throughSeq: beforeSeq ?? await tailThroughSeq(ctx, sessionId, rt.readSessionSeq),
           ...(beforeSeq !== undefined ? { beforeSeq } : {}),
           maxMessages: EARLIER_PAGE,
         }, signal)

@@ -9,7 +9,8 @@ import { confirmDanger, Sheet, SheetHeader, useInSheet } from '../nav/sheet.tsx'
 import { openChat } from '../nav/open-chat.ts'
 import * as Crypto from 'expo-crypto'
 import { listComputers, removeComputer, updateComputer, type StoredComputer } from '../store.ts'
-import { activeTarget, privateWsUrl, validWsUrl } from '../team/candidates.ts'
+import { activeSince, activeTarget, privateWsUrl, validWsUrl } from '../team/candidates.ts'
+import { durationText, roundTripText } from '../team/connection-info.ts'
 import { ComputersCtx } from '../nav/computers.ts'
 import * as ImagePicker from 'expo-image-picker'
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator'
@@ -1196,8 +1197,23 @@ export function Computers({ navigation }: any) {
 // addresses are dialled first, and only while the user has switched that on — the
 // default is off, so nothing local is tried until it is asked for.
 function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; onSaved: (next: StoredComputer) => void; p: ReturnType<typeof useTheme>['p'] }) {
-  const { call, hello } = useTeam()
+  const { call, hello, online, error: linkError } = useTeam()
   const listens = hello?.capabilities?.includes('lan-link') === true
+  // The link's own numbers: a small read of the computer times a round trip, and the
+  // clock shows how long the current address has held.
+  const [rtt, setRtt] = useState<number | null>(null)
+  const [tick, setTick] = useState(() => Date.now())
+  useEffect(() => {
+    if (!online) { setRtt(null); return }
+    let live = true
+    const probe = () => {
+      const started = Date.now()
+      void call('hello').then(() => { if (live) setRtt(Date.now() - started) }).catch(() => { if (live) setRtt(null) })
+    }
+    probe()
+    const timer = setInterval(() => { setTick(Date.now()); probe() }, 10_000)
+    return () => { live = false; clearInterval(timer) }
+  }, [call, online])
   const [relay, setRelay] = useState(computer.server)
   const [lan, setLan] = useState((computer.lanServers ?? []).join(', '))
   const [error, setError] = useState<string | null>(null)
@@ -1249,6 +1265,11 @@ function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; 
           {listens ? '' : ` · ${t('This computer does not listen on the LAN yet')}`}
         </Text>
       </View>
+      <Row label={t('Channel')} value={path === null ? t('None') : path.kind === 'lan' ? t('LAN') : t('Relay')} />
+      <Row label={t('Address')} value={path?.url ?? t('None')} />
+      <Row label={t('Round trip')} value={roundTripText(rtt)} />
+      <Row label={t('Connected for')} value={durationText(path === null ? 0 : tick - activeSince())} />
+      <Row label={t('Last failure')} value={linkError ?? t('None')} />
     </Section>
   )
 }

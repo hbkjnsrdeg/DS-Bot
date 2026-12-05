@@ -538,9 +538,13 @@ export function install(rt) {
       }
     }
 
+    // DSH's page API requires throughSeq: an omitted one is rejected outright ("throughSeq
+    // must be an integer greater than or equal to -1"), and -1 means "no events", so a
+    // chat's tail is looked up rather than dropped.
+    const tailSeq = agent ? currentSeq : (await throughSeqOf(part.sessionId)) ?? -1
     const page = await ctx.sessionController.page({
       address: { kind: 'session', sessionId: part.sessionId },
-      ...(agent ? { throughSeq: currentSeq } : {}),
+      throughSeq: tailSeq,
       ...(Number.isInteger(cursor?.beforeSeq) ? { beforeSeq: cursor.beforeSeq } : {}),
       maxMessages: ROOM_PAGE,
     }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
@@ -671,7 +675,7 @@ export function install(rt) {
     for (;;) {
       const page = await ctx.sessionController.page({
         address,
-        ...(throughSeq !== undefined ? { throughSeq } : {}),
+        throughSeq: throughSeq ?? -1,
         ...(beforeSeq !== undefined ? { beforeSeq } : {}),
         maxMessages: 500,
       }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
@@ -724,7 +728,7 @@ export function install(rt) {
     for (let i = 1; i < hops.length; i += 1) {
       const hopAddr = addressOf({ sessionId: hops[i].sessionId, parent: hops[i - 1].sessionId, mode: hops[i].mode })
       try {
-        await ctx.sessionController.page({ address: hopAddr, maxMessages: 1 }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
+        await ctx.sessionController.page({ address: hopAddr, throughSeq: -1, maxMessages: 1 }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
       } catch {
         return false
       }
@@ -881,7 +885,7 @@ export function install(rt) {
       for (;;) {
         const page = await ctx.sessionController.page({
           address: { kind: 'session', sessionId: targetId },
-          ...(throughSeq !== undefined ? { throughSeq } : {}),
+          throughSeq: throughSeq ?? -1,
           ...(beforeSeq !== undefined ? { beforeSeq } : {}),
           maxMessages: 500,
         }, AbortSignal.timeout(HISTORY_TIMEOUT_MS))
@@ -982,6 +986,7 @@ export function install(rt) {
     do {
       const page = await ctx.sessionController.page({
         address: { kind: 'session', sessionId },
+        throughSeq: (await throughSeqOf(sessionId)) ?? -1,
         ...(beforeSeq === undefined ? {} : { beforeSeq }),
         maxMessages: ROOM_PAGE,
       }, signal).catch(() => undefined)

@@ -5,6 +5,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { HISTORY_TIMEOUT_MS, MESSAGE_INLINE_MAX, SOURCE_KIND, TEXT_KEPT } from './constants.js'
+import { tailThroughSeq } from './session-tail.js'
 import { isContextOnlySource } from './context-messages.js'
 import { headOf, textOf } from './text.js'
 import { serviceOf } from './services.js'
@@ -908,6 +909,7 @@ export function install(rt) {
         for (let i = 0; i < 20; i += 1) {
           const page = await ctx.sessionController.page({
             address: { kind: 'session', sessionId },
+            throughSeq: beforeSeq ?? await tailThroughSeq(ctx, sessionId, rt.readSessionSeq),
             ...(beforeSeq !== undefined ? { beforeSeq } : {}),
             maxMessages: 200,
           }, signal)

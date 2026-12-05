@@ -25,6 +25,8 @@ import { splitChatViews, viewFocusKey, viewReminderLabel } from './chat/inline-v
 import { learningForChat } from './chat/learning.ts'
 import { Composer, type Photo } from './chat/composer.tsx'
 import { usageLine, type OcgoUsage } from '../team/ocgo-usage.ts'
+import { downloadLabel, percentOf, type DownloadProgress } from '../team/download-progress.ts'
+import { readableError } from '../team/connection-info.ts'
 import { DocumentView } from './chat/document-view'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
@@ -227,7 +229,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       const code = (failure as { code?: string })?.code
       if (code === 'bot/not-found') { setGone(true); onMissing?.() }
       // Offline is the link's state, not this chat's; the reconnect refreshes.
-      else if (code !== 'link/offline') setLoadError(failure instanceof Error ? failure.message : String(failure))
+      else if (code !== 'link/offline') setLoadError(readableError(failure instanceof Error ? failure.message : String(failure)))
     } finally {
       reading.current = false
       // The latest refresh, not this closure's: the chat may have changed meanwhile.
@@ -338,18 +340,40 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     return () => previewRequest.current?.abort()
   }, [chatKey, closePreview])
   const [photos, setPhotos] = useState<{ sessionId: string; refs: ImageRef[]; index: number } | null>(null)
+  // The file being saved to the phone, with its progress, and its stop switch.
+  const [transfer, setTransfer] = useState<{ name: string; progress: DownloadProgress } | null>(null)
+  const transferAbort = useRef<AbortController | null>(null)
   // Save hands the file to the phone: the host sends its bytes, the app writes them
   // to a cache file, and the system share sheet lets Android put it in Downloads or
   // open it in a viewer. A refusal names the reason in the same line as file errors.
   const saveFile = useCallback((file: FileRef) => {
     setFileError(null)
+    // One save at a time: its row shows how far it got and stops it between chunks.
+    transferAbort.current?.abort()
+    const controller = new AbortController()
+    transferAbort.current = controller
+    let shown = 0
+    setTransfer({ name: file.name, progress: { received: 0, ...(file.bytes === undefined ? {} : { total: file.bytes }), bytesPerSecond: 0 } })
     void (async () => {
       try {
-        const saved = await downloadFile(call, fileTarget(file, sessionId))
+        const saved = await downloadFile(call, fileTarget(file, sessionId), {
+          signal: controller.signal,
+          onProgress: progress => {
+            // A chunk lands quickly; drawing every one would flood the row.
+            const now = Date.now()
+            if (now - shown < 120) return
+            shown = now
+            setTransfer({ name: file.name, progress })
+          },
+        })
         await shareFile(saved)
       } catch (failure) {
+        const aborted = (failure as { name?: string })?.name === 'AbortError'
         const msg = (failure as { message?: string })?.message
-        setFileError(msg ?? t('Could not save this file'))
+        if (!aborted) setFileError(msg ?? t('Could not save this file'))
+      } finally {
+        if (transferAbort.current === controller) transferAbort.current = null
+        setTransfer(null)
       }
     })()
   }, [call, sessionId])
@@ -465,7 +489,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       if (key === latestKey.current) void latest.current(generation.current)
     } catch (failure) {
       mark('failed')
-      if (key === latestKey.current) setLoadError(failure instanceof Error ? failure.message : String(failure))
+      if (key === latestKey.current) setLoadError(readableError(failure instanceof Error ? failure.message : String(failure)))
     }
   }, [call])
   const latestKey = useRef(chatKey)
@@ -686,6 +710,19 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       <Dock questions={questions} sessionId={sessionId} approvals={approvals} learning={learning} secrets={secrets} connectorRequests={connectorRequests} mailRequests={mailRequests} botName={bot?.name} onOpenConnector={connectorId => { if (connectorCanConnectOnMobile(connectorId)) navigation.navigate('Settings', { screen: 'Connectors', params: { focusId: connectorId }, initial: false }) }} btw={btw} handoff={browserHold} views={dockViews} onViewSettled={handleViewSettled} call={call} p={p} expanded={expandedKey} onExpand={setExpandedKey} />
       {fileError ? <Text style={[type.small, { color: p.danger, textAlign: 'center', marginBottom: 4 }]} accessibilityRole="alert">{fileError}</Text> : null}
       {page !== null && loadError !== null ? <Text style={[type.small, { color: p.danger, textAlign: 'center', marginBottom: 4, marginHorizontal: 16 }]} accessibilityRole="alert">{loadError}</Text> : null}
+      {transfer !== null ? (
+        <View style={[styles.transfer, { backgroundColor: p.card, borderColor: p.line2 }]}>
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={[type.caption, { color: p.ink }]}>{downloadLabel(transfer.name, transfer.progress)}</Text>
+            <View style={[styles.transferTrack, { backgroundColor: p.line2 }]}>
+              <View style={[styles.transferFill, { backgroundColor: p.accent, width: `${percentOf(transfer.progress) ?? 8}%` }]} />
+            </View>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('Cancel')} onPress={() => transferAbort.current?.abort()} hitSlop={10} style={{ paddingLeft: 12, minHeight: 44, justifyContent: 'center' }}>
+            <Text style={[type.caption, { color: p.accent }]}>{t('Cancel')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <OcgoChip p={p} />
       <Composer key={chatKey} chatKey={chatKey} name={bot?.name ?? (room && roomTitle(room)) ?? agent?.name ?? ''} running={running} canStop={canStop} canAttach={hello?.capabilities?.includes('send-images') === true}
         mention={agent === undefined ? { bots: team?.bots ?? [], ...(room === undefined ? {} : { room }), ...(bot === undefined ? {} : { selfId: bot.id }) } : undefined}
@@ -927,6 +964,9 @@ function OcgoChip({ p }: { p: Palette }) {
 
 const type = { caption: { fontSize: 12, lineHeight: 16 }, small: { fontSize: 13, lineHeight: 18 }, bubble: { fontSize: 16, lineHeight: 24 }, settingsRow: { fontSize: 16, lineHeight: 22 } }
 const styles = StyleSheet.create({
+  transfer: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 6, paddingHorizontal: 12, paddingVertical: 8, borderWidth: 0.5, borderRadius: 12 },
+  transferTrack: { height: 3, borderRadius: 2, marginTop: 6, overflow: 'hidden' },
+  transferFill: { height: 3 },
   screen: { flex: 1 },
   loading: { flex: 1 },
   list: { flex: 1 },

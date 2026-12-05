@@ -36,6 +36,8 @@ const MOBILE_ZH: Record<string, string> = {
   'Add photos': '添加照片', 'Not sent. Tap to retry': '未发出，点按重试', 'Latest messages': '最新消息', 'Forget {name}?': '忘记 {name}？', 'Clear diagnostics?': '清空诊断记录？',
   'Mention a Bot': '提及 Bot', 'Everyone here': '所有人',
   'Connection': '连接', 'Relay address': '中转地址', 'LAN address': '局域网地址',
+  'Channel': '通道', 'LAN': '局域网', 'Relay': '中转', 'Address': '地址', 'Round trip': '往返延迟',
+  'Connected for': '已连接', 'Last failure': '最近一次失败', 'None': '无',
   'LAN address, like ws://192.168.1.9:8787/v1/link': '局域网地址，形如 ws://192.168.1.9:8787/v1/link',
   'Try the LAN link first': '优先走局域网', 'Connected over the LAN': '已通过局域网连接', 'Connected through the relay': '已通过中转连接',
   'The LAN link is off': '局域网直连未开启', 'This computer does not listen on the LAN yet': '这台电脑还不支持局域网直听', 'A relay address looks like wss://host/path': '中转地址形如 wss://host/path',
