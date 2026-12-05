@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isPrivateBind, privateAddresses } from '../src/lan-address.ts'
+import { isPrivateBind, preferredLanAddress, privateAddresses } from '../src/lan-address.ts'
 
 test('only loopback and private addresses may be bound', () => {
   assert.equal(isPrivateBind('127.0.0.1'), true)
@@ -12,6 +12,15 @@ test('only loopback and private addresses may be bound', () => {
   assert.equal(isPrivateBind('0.0.0.0'), false)
   assert.equal(isPrivateBind('::'), false)
   assert.equal(isPrivateBind(''), false)
+})
+
+test('a real adapter wins over a virtual one', () => {
+  const chosen = preferredLanAddress({
+    'vEthernet (WSL)': [{ address: '172.20.0.1', family: 4 }],
+    '以太网': [{ address: '192.168.31.234', family: 'IPv4' }],
+  })
+  assert.equal(chosen, '192.168.31.234')
+  assert.equal(preferredLanAddress({ 'Npcap Loopback Adapter': [{ address: '169.254.183.26', family: 4 }] }), undefined)
 })
 
 test('the addresses a phone can dial are this computer\'s private IPv4 ones', () => {

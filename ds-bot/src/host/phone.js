@@ -21,7 +21,7 @@ import {
   isValidPushEndpoint,
   LanLink,
   pairingUri,
-  privateAddresses,
+  preferredLanAddress,
   isPrivateBind,
   randomToken,
   sealPushEnvelope,
@@ -578,7 +578,7 @@ export function install(rt) {
     const wanted = data.lan?.on === true
     if (!wanted || serve === null) { await stopLan(); return }
     if (lanLink !== null) return
-    const bind = privateAddresses(networkInterfaces())[0]
+    const bind = preferredLanAddress(networkInterfaces())
     if (bind === undefined || !isPrivateBind(bind)) { await stopLan(); return }
     try {
       const listener = new LanLink({ factory: lanFactory, bind, port: data.lan?.port ?? 0, version: 'ds-bot-link/lan', onReadyCount: () => reconcileFeed() })

@@ -8131,6 +8131,22 @@ function isPrivateBind(address) {
   if (host === "" || host === "0.0.0.0" || host === "::") return false;
   return LOOPBACK.test(host) || PRIVATE_V4.test(host);
 }
+var REAL_ADAPTER = /wi-?fi|wlan|wireless|ethernet|以太网|无线/i;
+var VIRTUAL_ADAPTER = /vEthernet|vmware|hyper-?v|wsl|virtual|vbox|docker|npcap|loopback|tap|tun|zerotier|tailscale/i;
+function preferredLanAddress(interfaces) {
+  const found = [];
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (VIRTUAL_ADAPTER.test(name)) continue;
+    for (const entry of list ?? []) {
+      if (entry.internal === true || !isV4Family(entry.family)) continue;
+      if (!PRIVATE_V4.test(entry.address)) continue;
+      if (found.some((candidate) => candidate.address === entry.address)) continue;
+      found.push({ name, address: entry.address });
+    }
+  }
+  found.sort((a, b) => Number(REAL_ADAPTER.test(b.name)) - Number(REAL_ADAPTER.test(a.name)));
+  return found[0]?.address;
+}
 function privateAddresses(interfaces) {
   const found = [];
   for (const list of Object.values(interfaces)) {
@@ -10052,6 +10068,7 @@ export {
   pairingUri,
   parsePairingUri,
   parsePushEnvelope,
+  preferredLanAddress,
   privateAddresses,
   randomToken,
   sealPushEnvelope,

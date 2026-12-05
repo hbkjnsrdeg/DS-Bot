@@ -15,6 +15,28 @@ export function isPrivateBind(address: string): boolean {
   return LOOPBACK.test(host) || PRIVATE_V4.test(host)
 }
 
+// Virtual adapters (VMware, Hyper-V, WSL, VPN) hold private addresses too, and a phone
+// on the Wi-Fi cannot dial them. The real adapters are preferred by name, then order.
+const REAL_ADAPTER = /wi-?fi|wlan|wireless|ethernet|以太网|无线/i
+// "vEthernet (WSL)" contains "Ethernet", so the virtual names are dropped first.
+const VIRTUAL_ADAPTER = /vEthernet|vmware|hyper-?v|wsl|virtual|vbox|docker|npcap|loopback|tap|tun|zerotier|tailscale/i
+
+/** The one address a phone on this network is most likely to reach. */
+export function preferredLanAddress(interfaces: Record<string, InterfaceAddress[] | undefined>): string | undefined {
+  const found: { name: string; address: string }[] = []
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (VIRTUAL_ADAPTER.test(name)) continue
+    for (const entry of list ?? []) {
+      if (entry.internal === true || !isV4Family(entry.family)) continue
+      if (!PRIVATE_V4.test(entry.address)) continue
+      if (found.some(candidate => candidate.address === entry.address)) continue
+      found.push({ name, address: entry.address })
+    }
+  }
+  found.sort((a, b) => Number(REAL_ADAPTER.test(b.name)) - Number(REAL_ADAPTER.test(a.name)))
+  return found[0]?.address
+}
+
 /** The private IPv4 addresses this computer has, in interface order. */
 export function privateAddresses(interfaces: Record<string, InterfaceAddress[] | undefined>): string[] {
   const found: string[] = []
