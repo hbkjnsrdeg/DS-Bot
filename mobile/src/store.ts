@@ -8,7 +8,13 @@ export interface PhoneIdentity extends DeviceIdentity {
 export interface StoredComputer extends SavedComputer { addedAt: number }
 interface ComputerList { activeId: string | null; computers: StoredComputer[] }
 
-export type SavedComputer = Omit<PairingOffer, 'code'>
+export type SavedComputer = Omit<PairingOffer, 'code'> & {
+  // Where else this computer may be reached, tried before `server`: a relay on the same
+  // Wi-Fi, or the computer's own LAN address once it listens there. Off unless the user
+  // switches it on under Computers.
+  lanServers?: string[]
+  lanEnabled?: boolean
+}
 
 const IDENTITY = 'dsbot.identity'
 const COMPUTER = 'dsbot.computer'
@@ -78,6 +84,17 @@ export async function addComputer(offer: PairingOffer): Promise<SavedComputer> {
   list.activeId = computer.hostDeviceId
   await SecureStore.setItemAsync(COMPUTERS, JSON.stringify(list), LOCAL)
   return computer
+}
+
+// Change one saved computer in place, keeping its place in the list and its identity.
+export async function updateComputer(hostDeviceId: string, patch: Partial<SavedComputer>): Promise<StoredComputer | undefined> {
+  const list = await listComputers()
+  const known = list.computers.find(item => item.hostDeviceId === hostDeviceId)
+  if (known === undefined) return undefined
+  const next: StoredComputer = { ...known, ...patch, hostDeviceId: known.hostDeviceId, addedAt: known.addedAt }
+  list.computers = list.computers.map(item => (item === known ? next : item))
+  await SecureStore.setItemAsync(COMPUTERS, JSON.stringify(list), LOCAL)
+  return next
 }
 
 export async function setActiveComputer(hostDeviceId: string): Promise<void> {

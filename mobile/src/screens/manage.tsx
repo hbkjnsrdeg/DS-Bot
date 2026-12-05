@@ -8,7 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { confirmDanger, Sheet, SheetHeader, useInSheet } from '../nav/sheet.tsx'
 import { openChat } from '../nav/open-chat.ts'
 import * as Crypto from 'expo-crypto'
-import { listComputers, removeComputer, type StoredComputer } from '../store.ts'
+import { listComputers, removeComputer, updateComputer, type StoredComputer } from '../store.ts'
+import { activeTarget, privateWsUrl, validWsUrl } from '../team/candidates.ts'
 import { ComputersCtx } from '../nav/computers.ts'
 import * as ImagePicker from 'expo-image-picker'
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator'
@@ -1182,8 +1183,60 @@ export function Computers({ navigation }: any) {
           })}
           <Row label={t('Add a computer')} onPress={actions.add} />
         </Section>
+        {list.filter(item => item.hostDeviceId === computer?.hostDeviceId).map(item => (
+          <ConnectionFields key={`link-${item.hostDeviceId}`} computer={item} p={p}
+            onSaved={next => { setList(prev => prev.map(entry => (entry.hostDeviceId === next.hostDeviceId ? next : entry))); actions.reload() }} />
+        ))}
       </ScrollView>
     </Screen>
+  )
+}
+
+// Where the phone reaches this computer. The relay address is dialled last; the LAN
+// addresses are dialled first, and only while the user has switched that on — the
+// default is off, so nothing local is tried until it is asked for.
+function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; onSaved: (next: StoredComputer) => void; p: ReturnType<typeof useTheme>['p'] }) {
+  const [relay, setRelay] = useState(computer.server)
+  const [lan, setLan] = useState((computer.lanServers ?? []).join(', '))
+  const [error, setError] = useState<string | null>(null)
+  const path = activeTarget()
+  const save = (patch: { server?: string; lanServers?: string[]; lanEnabled?: boolean }) => {
+    if (patch.server !== undefined && !validWsUrl(patch.server)) {
+      setError(t('A relay address looks like wss://host/path'))
+      return
+    }
+    if (patch.lanServers !== undefined && patch.lanServers.some(url => !privateWsUrl(url))) {
+      setError(t('A LAN address is a ws:// address on this network, like ws://192.168.1.9:8787/v1/link'))
+      return
+    }
+    setError(null)
+    void updateComputer(computer.hostDeviceId, patch).then(next => { if (next !== undefined) onSaved(next) })
+  }
+  const lanList = () => lan.split(',').map(entry => entry.trim()).filter(entry => entry !== '')
+  return (
+    <Section label={t('Connection')}>
+      <View style={styles.row}>
+        <TextInput style={[typeScale.settingsRow, { color: p.ink, flex: 1 }]} value={relay} onChangeText={setRelay}
+          onEndEditing={() => { if (relay.trim() !== computer.server) save({ server: relay.trim() }) }}
+          placeholder="wss://relay.dsbot.app/v1/link" placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} accessibilityLabel={t('Relay address')} />
+      </View>
+      <View style={styles.row}>
+        <TextInput style={[typeScale.settingsRow, { color: p.ink, flex: 1 }]} value={lan} onChangeText={setLan}
+          onEndEditing={() => save({ lanServers: lanList() })}
+          placeholder={t('LAN address, like ws://192.168.1.9:8787/v1/link')} placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} multiline accessibilityLabel={t('LAN address')} />
+      </View>
+      <Pressable accessibilityRole="switch" accessibilityState={{ checked: computer.lanEnabled === true }} onPress={() => save({ lanEnabled: computer.lanEnabled !== true })} style={styles.row}>
+        <Text style={[typeScale.settingsRow, { color: p.ink, flex: 1 }]}>{t('Try the LAN link first')}</Text>
+        <Text style={[typeScale.settingsRow, { color: computer.lanEnabled === true ? p.accent : p.ink3 }]}>{computer.lanEnabled === true ? t('On') : t('Off')}</Text>
+      </Pressable>
+      {error !== null ? <Text style={[typeScale.small, { color: p.danger, marginHorizontal: 18, marginTop: 6 }]}>{error}</Text> : null}
+      <View style={styles.row}>
+        <Text style={[typeScale.small, { color: p.ink3, flex: 1 }]}>
+          {path === null ? t('Not connected') : path.kind === 'lan' ? t('Connected over the LAN') : t('Connected through the relay')}
+          {computer.lanEnabled === true ? '' : ` · ${t('The LAN link is off')}`}
+        </Text>
+      </View>
+    </Section>
   )
 }
 

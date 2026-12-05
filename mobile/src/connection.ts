@@ -1,6 +1,7 @@
 import { Platform } from 'react-native'
 import { phoneName } from './phone-name.ts'
 import { RelayTransport, RpcClient, SecureTransport } from '../../link/src/index.ts'
+import { linkCandidates, setActiveTarget, type LinkTarget } from './team/candidates.ts'
 import type { PhoneIdentity, SavedComputer } from './store.ts'
 import type { ConnectorsView } from './team/connectors.ts'
 import type { LearningProposal } from './screens/chat/learning.ts'
@@ -222,17 +223,29 @@ export interface MailRequest {
 
 /** Opens the encrypted link to the computer. The pairing code goes only with the first connection. */
 export async function openLink(computer: SavedComputer, identity: PhoneIdentity, pairingCode?: string): Promise<RpcClient> {
-  let validServer = false
-  try {
-    const parsed = new URL(computer.server)
-    validServer = (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') && parsed.host.length > 0
-  } catch {
-    validServer = false
-  }
-  if (!validServer) {
+  const targets = linkCandidates(computer)
+  if (targets.length === 0) {
     throw Object.assign(new Error('Invalid relay server address'), { code: 'SERVER_UNREACHABLE' })
   }
-  const relay = new RelayTransport(computer.server, {
+  // Try each address in turn — LAN first, relay last — and keep the one that comes up.
+  // A dead candidate fails fast (refused, or the control handshake times out), and its
+  // socket is closed before the next one is dialled.
+  let lastError: unknown
+  for (const target of targets) {
+    try {
+      const client = await openOneTarget(target, computer, identity, pairingCode)
+      setActiveTarget(target)
+      return client
+    } catch (failure) {
+      lastError = failure
+    }
+  }
+  setActiveTarget(null)
+  throw lastError
+}
+
+function openOneTarget(target: LinkTarget, computer: SavedComputer, identity: PhoneIdentity, pairingCode?: string): Promise<RpcClient> {
+  const relay = new RelayTransport(target.url, {
     deviceId: identity.deviceId,
     identityKey: identity.publicKey,
     accessToken: identity.accessToken,
@@ -242,8 +255,7 @@ export async function openLink(computer: SavedComputer, identity: PhoneIdentity,
     hello: { name: phoneName(Platform.OS, Platform.constants as Parameters<typeof phoneName>[1]), ...(pairingCode === undefined ? {} : { pairingCode }) },
   })
   const client = new RpcClient(secure)
-  await client.connect()
-  return client
+  return client.connect().then(() => client)
 }
 
 /** Calls one DS Bot endpoint on the computer, the same one its window calls. */
