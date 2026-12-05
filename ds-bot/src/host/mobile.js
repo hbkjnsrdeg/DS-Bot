@@ -49,6 +49,7 @@ export const CAPABILITIES = [
   'memory-edit',
   'usage-summary',
   'ocgo-usage',
+  'lan-link',
   'stop-chat',
   'stop-agent',
   'row-meta',

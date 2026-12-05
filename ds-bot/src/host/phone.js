@@ -8,7 +8,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { hostname } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import {
   DeviceRegistry,
@@ -19,7 +19,10 @@ import {
   isPublicIpAddress,
   isUrgentNoticeKind,
   isValidPushEndpoint,
+  LanLink,
   pairingUri,
+  privateAddresses,
+  isPrivateBind,
   randomToken,
   sealPushEnvelope,
 } from '../../link.js'
@@ -178,7 +181,11 @@ export function install(rt) {
   const path = join(rt.home, FILE)
   let data
   let registry
-  let link = null
+    let link = null
+  // The same computer, answered on this network too, once the user switches that on.
+  let lanLink = null
+  let lanHostLink = null
+  let lanAddresses = []
   let feedUntap = null
   let linkServer
   let serve = null
@@ -522,12 +529,99 @@ export function install(rt) {
     return rt.phoneView()
   }
 
+
+  // ---------------------------------------------------------------- the LAN link
+  // The same team, answered on this network: a second HostLink, joined to a listener
+  // that only exists while the user has switched it on. It binds a private address and
+  // never 0.0.0.0, and a phone that is not paired is stopped by the Noise handshake
+  // exactly as on the relay, because it is the same HostLink code.
+  const lanFactory = async ({ host, port, path, onConnection }) => {
+    const { WebSocketServer } = await import('ws')
+    const server = new WebSocketServer({ host, port })
+    server.on('connection', (socket, request) => {
+      let requested = '/'
+      try { requested = new URL(typeof request?.url === 'string' ? request.url : '/', 'http://local').pathname } catch {}
+      if (requested !== path) {
+        try { socket.close(1008, 'Not here') } catch {}
+        return
+      }
+      onConnection(socket)
+    })
+    await new Promise((resolve, reject) => {
+      server.once('listening', resolve)
+      server.once('error', reject)
+    })
+    const bound = server.address()
+    return {
+      port: typeof bound === 'object' && bound !== null && typeof bound.port === 'number' ? bound.port : port,
+      close: () => new Promise(resolve => { server.close(() => resolve()) }),
+    }
+  }
+
+  const lanView = () => ({
+    on: data.lan?.on === true,
+    addresses: lanAddresses,
+  })
+
+  const stopLan = async () => {
+    const host = lanHostLink
+    lanHostLink = null
+    lanAddresses = []
+    await host?.stop().catch(() => {})
+    const listener = lanLink
+    lanLink = null
+    await listener?.stop().catch(() => {})
+  }
+
+  const reconcileLan = async () => {
+    read()
+    const wanted = data.lan?.on === true
+    if (!wanted || serve === null) { await stopLan(); return }
+    if (lanLink !== null) return
+    const bind = privateAddresses(networkInterfaces())[0]
+    if (bind === undefined || !isPrivateBind(bind)) { await stopLan(); return }
+    try {
+      const listener = new LanLink({ factory: lanFactory, bind, port: data.lan?.port ?? 0, version: 'ds-bot-link/lan', onReadyCount: () => reconcileFeed() })
+      const address = await listener.start()
+      const host = new HostLink({
+        url: address.url,
+        createSocket: () => listener.createHostSocket(),
+        identity: identity(),
+        accessToken: data.accessToken,
+        name: hostname(),
+        admits: (deviceId, key) => registry.admits(deviceId, key),
+        authorize: (deviceId, key, hello) => registry.authorize(deviceId, key, hello),
+        handle: (method, params, request) => method === 'bot' ? callBot(params, request.signal, request.deviceId) : Promise.reject(Object.assign(new Error(`Unknown method ${method}`), { code: 'METHOD_NOT_FOUND' })),
+        onReadyCount: () => reconcileFeed(),
+      })
+      lanLink = listener
+      lanHostLink = host
+      lanAddresses = [address.url]
+      host.start()
+    } catch {
+      await stopLan()
+    }
+  }
+
+  /** Reads and changes the LAN switch (channel.js 'lan-link'), then reports its state. */
+  rt.lanLink = async (body = {}) => {
+    read()
+    if (body.on !== undefined) {
+      data.lan = { ...(data.lan ?? {}), on: body.on === true }
+      if (typeof body.port === 'number' && Number.isInteger(body.port) && body.port >= 0 && body.port <= 65_535) data.lan.port = body.port
+      write()
+    }
+    await reconcileLan()
+    return lanView()
+  }
+
   // channel.js hands over its endpoint handler once it has one.
   rt.phoneServe = (handle) => {
     serve = handle
     rt.ctx.effect(() => {
       void rt.load().then(reconcile, () => {})
-      return () => stop()
+      void rt.load().then(() => reconcileLan(), () => {})
+      return () => { stop(); void stopLan() }
     }, 'ds-bot: phone link')
   }
 }

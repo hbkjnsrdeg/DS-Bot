@@ -1196,6 +1196,8 @@ export function Computers({ navigation }: any) {
 // addresses are dialled first, and only while the user has switched that on — the
 // default is off, so nothing local is tried until it is asked for.
 function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; onSaved: (next: StoredComputer) => void; p: ReturnType<typeof useTheme>['p'] }) {
+  const { call, hello } = useTeam()
+  const listens = hello?.capabilities?.includes('lan-link') === true
   const [relay, setRelay] = useState(computer.server)
   const [lan, setLan] = useState((computer.lanServers ?? []).join(', '))
   const [error, setError] = useState<string | null>(null)
@@ -1213,6 +1215,16 @@ function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; 
     void updateComputer(computer.hostDeviceId, patch).then(next => { if (next !== undefined) onSaved(next) })
   }
   const lanList = () => lan.split(',').map(entry => entry.trim()).filter(entry => entry !== '')
+  // Switching on asks the computer to listen on this network; it answers with the
+  // addresses a phone can dial, which fill the field above.
+  const toggleLan = async () => {
+    const next = computer.lanEnabled !== true
+    const answer = await call('lan-link', { on: next }).catch(() => null) as { addresses?: string[] } | null
+    const fromHost = answer?.addresses ?? []
+    const merged = [...new Set([...fromHost, ...lanList()])].filter(url => privateWsUrl(url))
+    setLan(merged.join(', '))
+    save({ lanEnabled: next, lanServers: merged })
+  }
   return (
     <Section label={t('Connection')}>
       <View style={styles.row}>
@@ -1225,7 +1237,7 @@ function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; 
           onEndEditing={() => save({ lanServers: lanList() })}
           placeholder={t('LAN address, like ws://192.168.1.9:8787/v1/link')} placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} multiline accessibilityLabel={t('LAN address')} />
       </View>
-      <Pressable accessibilityRole="switch" accessibilityState={{ checked: computer.lanEnabled === true }} onPress={() => save({ lanEnabled: computer.lanEnabled !== true })} style={styles.row}>
+      <Pressable accessibilityRole="switch" accessibilityState={{ checked: computer.lanEnabled === true }} onPress={() => void toggleLan()} style={styles.row}>
         <Text style={[typeScale.settingsRow, { color: p.ink, flex: 1 }]}>{t('Try the LAN link first')}</Text>
         <Text style={[typeScale.settingsRow, { color: computer.lanEnabled === true ? p.accent : p.ink3 }]}>{computer.lanEnabled === true ? t('On') : t('Off')}</Text>
       </Pressable>
@@ -1234,6 +1246,7 @@ function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; 
         <Text style={[typeScale.small, { color: p.ink3, flex: 1 }]}>
           {path === null ? t('Not connected') : path.kind === 'lan' ? t('Connected over the LAN') : t('Connected through the relay')}
           {computer.lanEnabled === true ? '' : ` · ${t('The LAN link is off')}`}
+          {listens ? '' : ` · ${t('This computer does not listen on the LAN yet')}`}
         </Text>
       </View>
     </Section>

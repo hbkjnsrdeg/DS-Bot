@@ -38,7 +38,7 @@ const MOBILE_ZH: Record<string, string> = {
   'Connection': '连接', 'Relay address': '中转地址', 'LAN address': '局域网地址',
   'LAN address, like ws://192.168.1.9:8787/v1/link': '局域网地址，形如 ws://192.168.1.9:8787/v1/link',
   'Try the LAN link first': '优先走局域网', 'Connected over the LAN': '已通过局域网连接', 'Connected through the relay': '已通过中转连接',
-  'The LAN link is off': '局域网直连未开启', 'A relay address looks like wss://host/path': '中转地址形如 wss://host/path',
+  'The LAN link is off': '局域网直连未开启', 'This computer does not listen on the LAN yet': '这台电脑还不支持局域网直听', 'A relay address looks like wss://host/path': '中转地址形如 wss://host/path',
   'A LAN address is a ws:// address on this network, like ws://192.168.1.9:8787/v1/link': '局域网地址必须是本网段的 ws:// 地址，形如 ws://192.168.1.9:8787/v1/link',
   'Pick at least two Bots. The admin leads the group.': '至少选两个 Bot，管理员带领这个群。', 'Reconnecting…': '正在重新连接…',
   'A photo did not arrive. Send it again.': '有张照片没传到，请重新发送。', 'This is not a photo DS Bot can send': '这不是 DS Bot 能发送的照片',

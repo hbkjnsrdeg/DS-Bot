@@ -47,17 +47,17 @@ function createMessage(type, payload, id = randomId()) {
 function createRpcRequest(method, params, id) {
   return createMessage("rpc.request", { method, params }, id);
 }
-function encodeControlFrame(frame, limits = {}) {
+function encodeControlFrame(frame, limits2 = {}) {
   const encoded = JSON.stringify(parseControlFrame(frame));
-  assertControlFrameSize(utf8ByteLength(encoded), frame.type, limits);
+  assertControlFrameSize(utf8ByteLength(encoded), frame.type, limits2);
   return encoded;
 }
-function decodeControlFrame(data, limits = {}) {
+function decodeControlFrame(data, limits2 = {}) {
   const byteLength = typeof data === "string" ? utf8ByteLength(data) : data.byteLength;
   if (byteLength > MAX_RELAY_FRAME_BYTES) throw new Error("Control frame exceeds the Relay frame limit.");
   const text = typeof data === "string" ? data : fatalTextDecoder.decode(data);
   const frame = parseControlFrame(JSON.parse(text));
-  assertControlFrameSize(byteLength, frame.type, limits);
+  assertControlFrameSize(byteLength, frame.type, limits2);
   return frame;
 }
 function encodeMessage(message) {
@@ -176,8 +176,8 @@ function isSecureFragment(frame) {
   }
   return true;
 }
-function assertControlFrameSize(bytes, type, limits) {
-  const configured = type === "relay" ? limits.maxRelayFrameBytes : limits.maxControlFrameBytes;
+function assertControlFrameSize(bytes, type, limits2) {
+  const configured = type === "relay" ? limits2.maxRelayFrameBytes : limits2.maxControlFrameBytes;
   const protocolMaximum = type === "relay" ? MAX_RELAY_FRAME_BYTES : MAX_CONTROL_FRAME_BYTES;
   const maximum = configured === void 0 ? protocolMaximum : Math.min(protocolMaximum, configured);
   if (!Number.isSafeInteger(maximum) || maximum <= 0) throw new Error("Control frame limit is invalid.");
@@ -8122,6 +8122,307 @@ var HostLink = class {
   }
 };
 
+// src/lan-address.ts
+var LOOPBACK = /^(127\.|::1$|localhost$)/;
+var PRIVATE_V4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+var isV4Family = (family) => family === void 0 || family === 4 || family === "IPv4";
+function isPrivateBind(address) {
+  const host = address.trim();
+  if (host === "" || host === "0.0.0.0" || host === "::") return false;
+  return LOOPBACK.test(host) || PRIVATE_V4.test(host);
+}
+function privateAddresses(interfaces) {
+  const found = [];
+  for (const list of Object.values(interfaces)) {
+    for (const entry of list ?? []) {
+      if (entry.internal === true || !isV4Family(entry.family)) continue;
+      if (!PRIVATE_V4.test(entry.address)) continue;
+      if (!found.includes(entry.address)) found.push(entry.address);
+    }
+  }
+  return found;
+}
+
+// src/lan.ts
+var PING_MS = 25e3;
+var MAX_PHONES = 8;
+var RELAY_CAPABILITY2 = "transport.relay";
+var limits = {};
+var HostSocket = class {
+  readyState = 1;
+  bufferedAmount = 0;
+  onopen;
+  onmessage;
+  onclose;
+  onerror;
+  closed = false;
+  outbound;
+  onEnded;
+  constructor(outbound, onEnded) {
+    this.outbound = outbound;
+    this.onEnded = onEnded;
+  }
+  on(event, handler) {
+    if (event === "message") this.onmessage = handler;
+    else if (event === "close") this.onclose = handler;
+    else this.onerror = handler;
+  }
+  /** The host wrote a control frame; the listener answers or forwards it. */
+  send(data) {
+    if (this.closed) return;
+    this.outbound(data);
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.readyState = 3;
+    this.onclose?.();
+    this.onEnded();
+  }
+  /** A frame from the listener, handed to the host. */
+  deliver(text) {
+    if (this.closed) return;
+    this.onmessage?.({ data: text });
+  }
+  open() {
+    queueMicrotask(() => {
+      if (!this.closed) this.onopen?.();
+    });
+  }
+};
+var LanLink = class {
+  options;
+  listener;
+  hostSocket;
+  hostReady = false;
+  phones = /* @__PURE__ */ new Map();
+  pingTimer;
+  connectionSeq = 0;
+  readyCount = 0;
+  constructor(options) {
+    this.options = options;
+  }
+  /** Bind and start answering. Resolves with the address a phone should dial. */
+  async start() {
+    if (this.listener !== void 0) throw new Error("The LAN link is already listening.");
+    if (!isPrivateBind(this.options.bind)) throw new Error("The LAN link only binds a loopback or private address.");
+    const listener = await this.options.factory({ host: this.options.bind, port: this.options.port ?? 0, path: LINK_PATH, onConnection: (socket) => this.accept(socket) });
+    this.listener = listener;
+    this.pingTimer = setInterval(() => this.ping(), PING_MS);
+    this.pingTimer.unref?.();
+    const host = this.options.bind.includes(":") ? `[${this.options.bind}]` : this.options.bind;
+    return { url: `ws://${host}:${listener.port}${LINK_PATH}`, port: listener.port };
+  }
+  /** Close the phone sockets and the listening socket itself. */
+  async stop() {
+    if (this.pingTimer !== void 0) clearInterval(this.pingTimer);
+    this.pingTimer = void 0;
+    for (const phone of [...this.phones.values()]) {
+      try {
+        phone.socket.close(1001, "The LAN link closed");
+      } catch {
+      }
+    }
+    this.phones.clear();
+    this.hostSocket?.close();
+    this.hostSocket = void 0;
+    this.hostReady = false;
+    this.setReady(0);
+    const listener = this.listener;
+    this.listener = void 0;
+    if (listener !== void 0) await listener.close();
+  }
+  get port() {
+    return this.listener?.port;
+  }
+  /** The socket HostLink joins this listener with; it is this computer's own end. */
+  createHostSocket() {
+    const socket = new HostSocket((text) => this.fromHost(text), () => {
+      if (this.hostSocket === socket) {
+        this.hostSocket = void 0;
+        this.hostReady = false;
+      }
+    });
+    this.hostSocket = socket;
+    this.hostReady = false;
+    socket.open();
+    return socket;
+  }
+  send(socket, type, payload) {
+    try {
+      socket.send(encodeControlFrame(createControlFrame(type, payload), limits));
+    } catch {
+    }
+  }
+  ack(socket) {
+    this.send(socket, "hello.ack", {
+      protocol: PROTOCOL_VERSION,
+      serverVersion: this.options.version ?? "ds-bot/lan",
+      connectionSessionId: `lan-${this.listener?.port ?? 0}`,
+      heartbeatIntervalMs: PING_MS,
+      maxControlFrameBytes: LAN_CONTROL_FRAME_BYTES,
+      maxRelayFrameBytes: 1024 * 1024,
+      capabilities: [RELAY_CAPABILITY2]
+    });
+  }
+  accept(socket) {
+    if (this.phones.size >= MAX_PHONES) {
+      try {
+        socket.close(1013, "Too many phones");
+      } catch {
+      }
+      ;
+      return;
+    }
+    const phone = { socket };
+    socket.on("message", (raw) => this.fromPhone(phone, raw));
+    socket.on("close", () => this.drop(phone));
+    socket.on("error", () => this.drop(phone));
+    this.phones.set(`pending-${this.phones.size}-${Date.now()}`, phone);
+  }
+  drop(phone) {
+    for (const [key, entry] of this.phones) if (entry === phone) this.phones.delete(key);
+    try {
+      phone.socket.close();
+    } catch {
+    }
+    this.setReady(this.readyPhones());
+  }
+  readyPhones() {
+    let count = 0;
+    for (const phone of this.phones.values()) if (phone.connectionId !== void 0) count += 1;
+    return count;
+  }
+  setReady(count) {
+    if (count === this.readyCount) return;
+    this.readyCount = count;
+    this.options.onReadyCount?.(count);
+  }
+  text(raw) {
+    if (typeof raw === "string") return raw;
+    if (raw instanceof ArrayBuffer) return new TextDecoder().decode(raw);
+    if (ArrayBuffer.isView(raw)) return new TextDecoder().decode(raw);
+    return void 0;
+  }
+  fromPhone(phone, raw) {
+    const text = this.text(raw);
+    if (text === void 0) return;
+    let frame;
+    try {
+      frame = decodeControlFrame(text, limits);
+    } catch {
+      try {
+        phone.socket.close(1002, "Bad frame");
+      } catch {
+      }
+      ;
+      return;
+    }
+    const payload = frame.payload ?? {};
+    if (frame.type === "hello") {
+      const hello = payload;
+      if (hello.role !== "client" || typeof hello.deviceId !== "string" || typeof hello.identityKey !== "string") {
+        try {
+          phone.socket.close(1008, "Only phones connect here");
+        } catch {
+        }
+        return;
+      }
+      phone.deviceId = hello.deviceId;
+      phone.identityKey = hello.identityKey;
+      this.ack(phone.socket);
+      return;
+    }
+    if (frame.type === "ping") {
+      this.send(phone.socket, "pong", payload);
+      return;
+    }
+    if (frame.type === "connect.request") {
+      this.connect(phone);
+      return;
+    }
+    if (frame.type !== "secure.handshake" && frame.type !== "relay" && frame.type !== "error") return;
+    const connectionId = typeof payload.connectionId === "string" ? payload.connectionId : void 0;
+    if (connectionId === void 0 || connectionId !== phone.connectionId) return;
+    this.toHost(text);
+  }
+  connect(phone) {
+    if (phone.deviceId === void 0 || phone.identityKey === void 0) {
+      this.send(phone.socket, "connect.rejected", { connectionId: "none", code: "INVALID_MESSAGE", message: "Hello first" });
+      return;
+    }
+    if (!this.hostReady || this.hostSocket === void 0) {
+      this.send(phone.socket, "connect.rejected", { connectionId: "none", code: "HOST_OFFLINE", message: "The computer is not listening" });
+      return;
+    }
+    this.connectionSeq += 1;
+    const connectionId = `lan-${this.connectionSeq}-${Date.now()}`;
+    phone.connectionId = connectionId;
+    for (const [key, entry] of this.phones) if (entry === phone) {
+      this.phones.delete(key);
+      this.phones.set(connectionId, phone);
+      break;
+    }
+    this.send(this.hostSocket, "connect.incoming", {
+      connectionId,
+      clientDeviceId: phone.deviceId,
+      clientIdentityKey: phone.identityKey
+    });
+  }
+  toHost(text) {
+    this.hostSocket?.deliver(text);
+  }
+  /** The host's own frames: its hello is answered here, the rest goes to its phone. */
+  fromHost(text) {
+    let frame;
+    try {
+      frame = decodeControlFrame(text, limits);
+    } catch {
+      this.hostSocket?.close();
+      return;
+    }
+    const payload = frame.payload ?? {};
+    if (frame.type === "hello") {
+      const hello = payload;
+      if (hello.role !== "host") {
+        this.hostSocket?.close();
+        return;
+      }
+      this.hostReady = true;
+      if (this.hostSocket !== void 0) this.ack(this.hostSocket);
+      return;
+    }
+    if (frame.type === "ping") {
+      if (this.hostSocket !== void 0) this.send(this.hostSocket, "pong", payload);
+      return;
+    }
+    const connectionId = typeof payload.connectionId === "string" ? payload.connectionId : void 0;
+    if (connectionId === void 0) return;
+    const phone = this.phones.get(connectionId);
+    if (phone === void 0) return;
+    if (frame.type === "connect.rejected" || frame.type === "error") {
+      try {
+        phone.socket.send(text);
+      } catch {
+      }
+      this.drop(phone);
+      return;
+    }
+    try {
+      phone.socket.send(text);
+    } catch {
+      this.drop(phone);
+    }
+    if (frame.type === "connect.accepted") this.setReady(this.readyPhones());
+  }
+  ping() {
+    if (this.hostSocket !== void 0 && this.hostReady) this.send(this.hostSocket, "ping", {});
+    for (const phone of this.phones.values()) if (phone.connectionId !== void 0) this.send(phone.socket, "ping", {});
+  }
+};
+var LAN_CONTROL_FRAME_BYTES = 64 * 1024;
+var lanFrameBytes = (text) => utf8ByteLength(text);
+
 // node_modules/@noble/ciphers/esm/_arx.js
 var _utf8ToBytes = (str) => Uint8Array.from(str.split("").map((c) => c.charCodeAt(0)));
 var sigma16 = _utf8ToBytes("expand 16-byte k");
@@ -9093,7 +9394,7 @@ function constantTimeEqual2(a, b) {
 }
 
 // src/relay-transport.ts
-var RELAY_CAPABILITY2 = "transport.relay";
+var RELAY_CAPABILITY3 = "transport.relay";
 var RelayTransport = class extends BaseTransport {
   handshakeHandlers = /* @__PURE__ */ new Set();
   socket;
@@ -9308,7 +9609,7 @@ var RelayTransport = class extends BaseTransport {
     return { mode: connected ? "Relay" : "Disconnected", connected, bytesSent: this.bytesSent, bytesReceived: this.bytesReceived };
   }
   offeredCapabilities() {
-    return this.options.capabilities ?? [RELAY_CAPABILITY2];
+    return this.options.capabilities ?? [RELAY_CAPABILITY3];
   }
   handleSocketMessage(raw) {
     try {
@@ -9322,7 +9623,7 @@ var RelayTransport = class extends BaseTransport {
           maxControlFrameBytes: payload.maxControlFrameBytes,
           maxRelayFrameBytes: payload.maxRelayFrameBytes
         };
-        if (!negotiated.includes(RELAY_CAPABILITY2)) throw new Error("Server did not negotiate the required Relay capability");
+        if (!negotiated.includes(RELAY_CAPABILITY3)) throw new Error("Server did not negotiate the required Relay capability");
         this.sendControl("connect.request", { hostDeviceId: this.options.targetDeviceId });
         return;
       }
@@ -9692,7 +9993,9 @@ export {
   BaseTransport,
   DeviceRegistry,
   HostLink,
+  LAN_CONTROL_FRAME_BYTES,
   LINK_PATH,
+  LanLink,
   MAX_CONTROL_FRAME_BYTES,
   MAX_PUSH_ENDPOINT_LENGTH,
   MAX_RELAY_BYTES_PER_SECOND,
@@ -9727,14 +10030,17 @@ export {
   encodeMessage,
   fromBase64Url,
   generateKeyPair,
+  isPrivateBind,
   isPublicIpAddress,
   isUrgentNoticeKind,
   isValidPushEndpoint,
+  lanFrameBytes,
   messageTypes,
   openPushEnvelope,
   pairingUri,
   parsePairingUri,
   parsePushEnvelope,
+  privateAddresses,
   randomToken,
   sealPushEnvelope,
   toBase64Url,
