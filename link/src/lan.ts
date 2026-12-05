@@ -172,8 +172,13 @@ export class LanLink {
     return socket
   }
 
+  // A frame for the host goes in by deliver(), the way it arrives from a socket; a
+  // frame for a phone goes out by send(). Both are the same control frame on the wire.
   private send(socket: LanSocketLike, type: ControlFrameType, payload: unknown): void {
-    try { socket.send(encodeControlFrame(createControlFrame(type, payload), limits)) } catch {}
+    let text: string
+    try { text = encodeControlFrame(createControlFrame(type, payload), limits) } catch { return }
+    if (socket instanceof HostSocket) { socket.deliver(text); return }
+    try { socket.send(text) } catch {}
   }
 
   private ack(socket: LanSocketLike): void {

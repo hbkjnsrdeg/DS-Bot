@@ -8248,9 +8248,21 @@ var LanLink = class {
     socket.open();
     return socket;
   }
+  // A frame for the host goes in by deliver(), the way it arrives from a socket; a
+  // frame for a phone goes out by send(). Both are the same control frame on the wire.
   send(socket, type, payload) {
+    let text;
     try {
-      socket.send(encodeControlFrame(createControlFrame(type, payload), limits));
+      text = encodeControlFrame(createControlFrame(type, payload), limits);
+    } catch {
+      return;
+    }
+    if (socket instanceof HostSocket) {
+      socket.deliver(text);
+      return;
+    }
+    try {
+      socket.send(text);
     } catch {
     }
   }
