@@ -12,6 +12,7 @@ import { radius, shadow, type as typeScale, type Palette } from '../../ui/tokens
 import { enterHandler, submitProps } from './composer.enter'
 import { draftTextOf, keepDraftText } from './draft-text.ts'
 import { applyMention, mentionQuery, mentionRows } from './mention.ts'
+import { noteStep } from '../../team/crash-log.ts'
 
 // A photo ready to send: shown from `uri`, sent as base64 JPEG.
 export interface Photo { uri: string; mediaType: string; data: string }
@@ -65,6 +66,7 @@ export function Composer({ chatKey, name, running, canStop, canAttach, mention, 
   }
   const pickMention = (insert: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    noteStep('pick a mention')
     changeText(applyMention(text, insert))
   }
   // The message shows in the chat at once; the composer is free for the next one.
@@ -76,6 +78,7 @@ export function Composer({ chatKey, name, running, canStop, canAttach, mention, 
     void onSend(draft, sending)
   }
   const pick = async (from: 'library' | 'camera' = 'library') => {
+    noteStep(from === 'camera' ? 'take a photo' : 'pick photos')
     setPickError(null)
     const result = from === 'camera'
       ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
@@ -140,7 +143,7 @@ export function Composer({ chatKey, name, running, canStop, canAttach, mention, 
         ) : null}
         <View style={styles.line}>
           {menuAbove ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={t('More')} onPress={() => setMenu(open => !open)} hitSlop={6} style={styles.attach}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('More')} onPress={() => { noteStep('open the + menu'); setMenu(open => !open) }} hitSlop={6} style={styles.attach}>
               <PlusIcon size={20} color={p.ink2} />
             </Pressable>
           ) : null}

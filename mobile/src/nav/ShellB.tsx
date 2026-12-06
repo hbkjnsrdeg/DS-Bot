@@ -31,6 +31,7 @@ import type { Agent, Bot, Room } from '../connection.ts'
 import { pendingCountOf } from './pending.ts'
 import { botMarkState } from '../team/mark-state.ts'
 import { activeTarget } from '../team/candidates.ts'
+import { setCurrentRoute } from '../team/crash-route.ts'
 import { usageLine, type OcgoUsage } from '../team/ocgo-usage.ts'
 import { activeChatTarget, openChat } from './open-chat.ts'
 import { Sheet, SheetHeader } from './sheet.tsx'
@@ -451,7 +452,10 @@ export default function ShellB({ openLink, onOpenLinkHandled }: { openLink?: Ope
   useEffect(() => {
     const update = () => {
       const state = navigation.getState()
-      setTop(state?.routes?.[state.index ?? 0]?.name ?? 'Chat')
+      const name = state?.routes?.[state.index ?? 0]?.name ?? 'Chat'
+      setTop(name)
+      // Also the name a crash record carries, so a failure says which screen it was on.
+      setCurrentRoute(name)
     }
     update()
     return navigation.addListener('state', update)

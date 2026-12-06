@@ -69,6 +69,7 @@ export interface ChatItem {
 // so the list moves rows instead of rebuilding them. A row is named by its sequence
 // number or time; rows that share one are told apart by their order.
 export function keysOf(items: ChatItem[]): string[] {
+  if (!Array.isArray(items)) return []
   const seen = new Map<string, number>()
   return items.map(item => {
     const base = item.localId !== undefined

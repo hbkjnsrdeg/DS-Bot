@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyMention, mentionQuery, mentionRows } from './mention.ts'
+import { applyMention, mentionPool, mentionQuery, mentionRows } from './mention.ts'
 
 const bots = [
   { id: 'chief', name: 'Chief', role: 'Lead' },
@@ -41,4 +41,14 @@ test('a pick replaces the typed word and leaves a trailing space', () => {
   assert.equal(applyMention('hi @Al', '@Alice '), 'hi @Alice ')
   assert.equal(applyMention('hi @', '@Alice '), 'hi @Alice ')
   assert.equal(applyMention('hi ', '@Alice '), 'hi @Alice ')
+})
+test('a half-read roster cannot throw in the composer', () => {
+  // The team arrives empty or not at all while reconnecting, and a Bot can be listed
+  // before its name: the picker shows what it can instead of failing at `.length`.
+  assert.deepEqual(mentionRows({ bots: undefined as never }, '@', 'Everyone'), [])
+  assert.deepEqual(mentionRows({ bots: null as never }, '', 'Everyone'), [])
+  assert.deepEqual(mentionRows({ bots: [], room: { id: 'r', name: 'R' } as never }, '', 'Everyone'), [])
+  const rows = mentionRows({ bots: [{ id: 'x' } as never, { id: 'y', name: 'Y' }] }, '', 'Everyone')
+  assert.deepEqual(rows.map(row => row.name), ['', 'Y'])
+  assert.deepEqual(mentionPool({ bots: [undefined as never, { id: 'y', name: 'Y' }] }), [{ id: 'y', name: 'Y' }])
 })

@@ -27,3 +27,11 @@ test('another rejected request keeps the computer own words', () => {
   assert.equal(readableError('gateway/bad-request'), 'gateway/bad-request')
   assert.match(readableError('session/not-found: no such session'), /no longer on the computer/)
 })
+test('an error inside the app is said plainly, never as a JS message', () => {
+  const line = readableError("Cannot read property 'length' of undefined")
+  assert.match(line, /internal error/)
+  assert.doesNotMatch(line, /Cannot read property/)
+  assert.match(readableError('undefined is not an object'), /internal error/)
+  // The computer's own words still come through unchanged.
+  assert.equal(readableError('gateway/bad-request'), 'gateway/bad-request')
+})

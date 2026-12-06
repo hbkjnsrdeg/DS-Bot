@@ -7,6 +7,8 @@ import * as Clipboard from 'expo-clipboard'
 import { connectorActionOf, connectorRows, type ConnectorPending, type ConnectorRow } from '../team/connectors.ts'
 import { capabilityStatusFor, capabilityStatusText, unapprovedCapabilitiesFor } from '../team/capabilities.ts'
 import { clearFailures, recentFailures, subscribeFailures } from '../team/diagnostics.ts'
+import { clearCrashes, clearSteps, crashReport, recentCrashes, recentSteps, subscribeCrashes } from '../team/crash-log.ts'
+import { currentRoute } from '../team/crash-route.ts'
 import { useTeam } from '../team/context.tsx'
 import { useAppUpdate } from '../team/app-update-store.ts'
 import { currentAppVersion } from '../team/app-version.ts'
@@ -807,6 +809,8 @@ export function Diagnostics({ navigation }: any) {
   const { hello, computer, online, error } = useTeam()
   const [records, setRecords] = useState(() => recentFailures())
   useEffect(() => subscribeFailures(() => setRecords(recentFailures())), [])
+  const [crashes, setCrashes] = useState(() => recentCrashes())
+  useEffect(() => subscribeCrashes(() => setCrashes(recentCrashes())), [])
   const caps = hello?.capabilities ?? []
   const plugin = (hello as { plugin?: { name?: string; version?: string } } | null)?.plugin
   const supports = (name: string) => (caps.includes(name) ? t('Yes') : t('No'))
@@ -834,9 +838,20 @@ export function Diagnostics({ navigation }: any) {
               hint={record.code === undefined ? record.message : `${record.code}: ${record.message}`} />
           ))}
         </Section>
+        <Section label={t('Recent crashes')}>
+          {crashes.length === 0 ? <Row label={t('Nothing recorded')} /> : null}
+          {recentSteps().length > 0 ? <Row label={t('Last steps')} hint={recentSteps().slice(-6).join(' > ')} /> : null}
+          {crashes.map(crash => (
+            <Row key={crash.at}
+              label={`${new Date(crash.at).toLocaleString()} · ${crash.kind}${crash.route === undefined ? '' : ` @ ${crash.route}`}`}
+              hint={crash.message} />
+          ))}
+        </Section>
         <Section label={t('Actions')}>
           <Row label={t('Copy the report')} onPress={copy} />
+          <Row label={t('Copy the crash report')} onPress={() => void Clipboard.setStringAsync(crashReport(currentRoute()))} />
           <Row label={t('Clear the list')} onPress={() => { clearFailures(); setRecords([]) }} />
+          <Row label={t('Forget the crashes')} onPress={() => { clearCrashes(); clearSteps(); setCrashes([]) }} />
         </Section>
         <Text style={[typeScale.caption, { color: p.ink3, paddingHorizontal: 18, marginTop: 10 }]}>{t('Copied reports hold no message text, only the request names and the computer answer.')}</Text>
       </ScrollView>

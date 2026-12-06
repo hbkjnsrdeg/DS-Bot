@@ -8,12 +8,19 @@ export interface MentionSource { bots: Bot[]; room?: Room; selfId?: string }
 export interface MentionRow { id: string; name: string; role?: string; everyone?: boolean; text: string }
 
 const EVERYONE_ID = 'everyone'
+// A Bot always has a name on the computer, but a half-read roster can leave it out; the
+// picker shows an empty name instead of throwing on the way to it.
+const nameOf = (bot: Bot): string => (typeof bot.name === 'string' ? bot.name : '')
 
 // Who can be named here: the group's members, or everyone but this Bot in its own chat.
 export function mentionPool({ bots, room, selfId }: MentionSource): Bot[] {
-  if (room === undefined) return bots.filter(bot => bot.id !== selfId)
-  const byId = new Map(bots.map(bot => [bot.id, bot]))
-  return (room.members ?? []).map(id => byId.get(id)).filter((bot): bot is Bot => bot !== undefined)
+  // The team can arrive half read (or not at all while reconnecting): treat anything that
+  // is not a list as an empty one rather than throwing in the composer.
+  const list = Array.isArray(bots) ? bots.filter((bot): bot is Bot => bot !== null && typeof bot === 'object') : []
+  if (room === undefined) return list.filter(bot => bot.id !== selfId)
+  const byId = new Map(list.map(bot => [bot.id, bot]))
+  const members = Array.isArray(room.members) ? room.members : []
+  return members.map(id => byId.get(id)).filter((bot): bot is Bot => bot !== undefined)
 }
 
 // The rows "@query" offers, in the order the picker shows them.
@@ -21,8 +28,8 @@ export function mentionRows(source: MentionSource, query: string, everyone: stri
   const pool = mentionPool(source)
   const needle = query.trim().toLowerCase()
   const rows: MentionRow[] = pool
-    .filter(bot => bot.name.toLowerCase().includes(needle))
-    .map(bot => ({ id: bot.id, name: bot.name, ...(bot.role === undefined ? {} : { role: bot.role }), text: `@${bot.name} ` }))
+    .filter(bot => nameOf(bot).toLowerCase().includes(needle))
+    .map(bot => ({ id: bot.id, name: nameOf(bot), ...(bot.role === undefined ? {} : { role: bot.role }), text: `@${nameOf(bot)} ` }))
   const words = [everyone, ...ALL_WORDS]
   if (source.room !== undefined && pool.length > 1 && words.some(word => word.toLowerCase().startsWith(needle))) {
     rows.push({ id: EVERYONE_ID, name: everyone, everyone: true, text: `@${everyone} ` })

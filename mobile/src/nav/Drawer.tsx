@@ -7,6 +7,7 @@ import { MarksShown } from '../ui/avatar/LiveMark.tsx'
 import { SPRING_SHAPE } from '../ui/tokens.ts'
 import { t } from '../ui/i18n.ts'
 import { handleDrawerBack } from './drawer-back.ts'
+import { noteStep } from '../team/crash-log.ts'
 
 const DrawerCtx = createContext({ open: () => {}, close: () => {} })
 export const useDrawer = () => useContext(DrawerCtx)
@@ -42,7 +43,7 @@ export function Drawer({ width, edgeEnabled = true, backOpens = true, content, c
   }, [reduced, x])
 
   // The panel covers the composer, so an open keyboard would sit over its content.
-  const open = useCallback(() => { Keyboard.dismiss(); snapTo(0) }, [snapTo])
+  const open = useCallback(() => { Keyboard.dismiss(); noteStep('open the drawer'); snapTo(0) }, [snapTo])
   const close = useCallback(() => snapTo(-width), [snapTo, width])
 
   useEffect(() => {

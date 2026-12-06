@@ -194,7 +194,11 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     try {
       const early = reads.get(chatKey)
       reads.delete(chatKey)
-      const next = await (early ?? readChat(call, kind, id))
+      const raw = await (early ?? readChat(call, kind, id))
+      // A page from a computer that answered in a shape this build does not know (or a
+      // half-written one) used to throw at `items.length` and take the screen down here.
+      // Whatever is not a list becomes an empty one, so the chat opens and says so.
+      const next = { ...raw, items: Array.isArray(raw.items) ? raw.items : [] }
       if (generation.current === gen) {
         let lastBot: ChatItem | undefined
         let botCount = 0
