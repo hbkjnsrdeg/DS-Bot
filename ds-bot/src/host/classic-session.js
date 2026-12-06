@@ -1,4 +1,5 @@
 import { serviceOf } from './services.js'
+import { tailThroughSeq } from './session-tail.js'
 
 const PAGE_MESSAGES = 100
 const REPLAY_BATCH_EVENTS = 1024
@@ -30,20 +31,21 @@ function checkReplaySize(size) {
   }
 }
 
-async function pageJournal(controller, sessionId, beforeSeq, signal) {
+async function pageJournal(controller, sessionId, beforeSeq, signal, tail) {
   const requestedBefore = beforeSeq
   const pages = []
   let cursor
   let size = 0
   for (;;) {
     signal.throwIfAborted()
-    const page = await controller.events({
+    const page = await controller.page({
       address: { kind: 'session', sessionId },
+      throughSeq: cursor ?? tail,
       maxMessages: PAGE_MESSAGES,
       ...(beforeSeq === undefined ? {} : { beforeSeq }),
-      ...(cursor === undefined ? {} : { throughSeq: cursor }),
     }, signal)
-    cursor ??= page.cursor
+    // page() answers with records and hasMore only: the cut is the newest seq it handed back.
+    cursor ??= page.records.at(-1)?.event?.seq ?? tail
     const events = page.records.map(record => record.event)
     if (!Number.isSafeInteger(cursor) || (page.hasMore && events.length === 0)) throw traceUnavailable()
     size += bytes(events)
@@ -143,7 +145,8 @@ export async function readClassicTrace(rt, { sessionId, turn, step, beforeSeq },
   }
   const query = serviceOf(rt.ctx, 'sessionQuery')
   if (typeof query?.observeSession !== 'function') {
-    const events = await pageJournal(rt.ctx.sessionController, sessionId, beforeSeq, signal)
+    const tail = await tailThroughSeq(rt.ctx, sessionId, rt.readSessionSeq)
+    const events = await pageJournal(rt.ctx.sessionController, sessionId, beforeSeq, signal, tail)
     return traceFromEvents(rt, { sessionId, turn, step }, events)
   }
   const observation = await observeJournal(query, sessionId, signal)

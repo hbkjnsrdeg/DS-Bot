@@ -14,6 +14,7 @@
 //   POST api/bot `session-page` { sessionId, parent?, mode?, beforeSeq?, throughSeq?, maxMessages? }
 // Reading never wakes a Session: the follow is passive.
 import { errorCode } from './channel.js'
+import { tailThroughSeq } from './session-tail.js'
 import { CLASSIC_STATS_KEYS, classicStatsValue, requireClassicSession } from './classic-session.js'
 import { ROUTE } from './constants.js'
 import { serviceOf } from './services.js'
@@ -131,7 +132,7 @@ export function install(rt) {
         throughSeq: opening.cursor,
         ...(maxMessages === undefined ? {} : { maxMessages }),
       }
-      const page = await controller().events(request, signal).catch((error) => { throw windowError(error) })
+      const page = await controller().page(request, signal).catch((error) => { throw windowError(error) })
       const events = (page.records ?? []).map(record => record.event).filter(event => Number.isSafeInteger(event?.seq))
       if (events.length === 0) {
         if (page.hasMore) throw stale('Session history could not be paged to the reconnect position')
@@ -175,14 +176,19 @@ export function install(rt) {
 
   rt.sessionEndpoint = async (name, body, signal) => {
     if (name !== 'page') throw missing(`Unknown endpoint session-${name}`)
+    const address = addressOf(body)
+    const namedThrough = whole(body.throughSeq, 'throughSeq', -1)
+    // Required by DSH: -1 is a real request (read nothing) and is passed as given; only an
+    // absent field is replaced by this Session's tail.
+    const throughSeq = namedThrough === undefined ? await tailThroughSeq(ctx, address.sessionId, rt.readSessionSeq) : namedThrough
     const request = {
-      address: addressOf(body),
+      address,
+      throughSeq,
       ...(whole(body.beforeSeq, 'beforeSeq') === undefined ? {} : { beforeSeq: whole(body.beforeSeq, 'beforeSeq') }),
-      ...(whole(body.throughSeq, 'throughSeq', -1) === undefined ? {} : { throughSeq: whole(body.throughSeq, 'throughSeq', -1) }),
       ...(whole(body.maxMessages, 'maxMessages', 1) === undefined ? {} : { maxMessages: whole(body.maxMessages, 'maxMessages', 1) }),
     }
-    // `events` is DSH's name for the page read (`page` stays for its own web client).
-    const page = await controller().events(request, signal ?? AbortSignal.timeout(30_000)).catch((error) => { throw windowError(error) })
+    // page() is the only read this DSH runtime has: events() does not exist on it.
+    const page = await controller().page(request, signal ?? AbortSignal.timeout(30_000)).catch((error) => { throw windowError(error) })
     return withMentionRecords(request.address, page)
   }
 
