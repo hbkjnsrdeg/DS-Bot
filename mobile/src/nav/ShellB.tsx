@@ -24,12 +24,14 @@ import { NotificationsSettings } from '../screens/NotificationsSettings.tsx'
 import { Settings } from '../screens/Settings.tsx'
 import { TeamList, type ChatTarget } from '../screens/TeamList.tsx'
 import { BotDetails, BotEdit, NewBot, NewGroup, GroupDetails, GroupSettings, Memory, Schedules, Folder, Usage, Computers, Secrets } from '../screens/manage.tsx'
-import { Providers, Connectors, Capabilities, TeamUsage, Location, Updates, About } from '../screens/settings-pages.tsx'
+import { Providers, Connectors, Capabilities, TeamUsage, Location, Updates, About, Diagnostics } from '../screens/settings-pages.tsx'
 import { Side } from '../screens/side.tsx'
 import { BotBrowser } from '../screens/manage.tsx'
 import type { Agent, Bot, Room } from '../connection.ts'
 import { pendingCountOf } from './pending.ts'
 import { botMarkState } from '../team/mark-state.ts'
+import { activeTarget } from '../team/candidates.ts'
+import { usageLine, type OcgoUsage } from '../team/ocgo-usage.ts'
 import { activeChatTarget, openChat } from './open-chat.ts'
 import { Sheet, SheetHeader } from './sheet.tsx'
 
@@ -139,6 +141,7 @@ function DrawerContent() {
           </View>
         </Pressable>
       </Modal>
+      <LinkFooter p={p} onPress={() => { drawer.close(); navigation.navigate('Settings', { screen: 'Diagnostics', initial: false }) }} />
       <View style={[styles.foot, { paddingBottom: insets.bottom + 8 }]}>
         <Pressable accessibilityRole="button" accessibilityLabel={t('Settings')} onPress={() => open({ kind: 'settings' })} hitSlop={4} style={[styles.round, { borderColor: p.line, backgroundColor: p.card }]}>
           <GearIcon size={18} color={p.ink2} />
@@ -148,6 +151,36 @@ function DrawerContent() {
         </Pressable>
       </View>
     </View>
+  )
+}
+
+// Which way the phone reaches the computer, and the usage the computer itself shows.
+// Both live in Settings, which a reader of a chat never opens, so they sit in the drawer
+// where they are seen; tapping goes straight to the diagnostics page.
+function LinkFooter({ p, onPress }: { p: ReturnType<typeof useTheme>['p']; onPress: () => void }) {
+  const { call, hello, online } = useTeam()
+  const path = activeTarget()
+  const known = hello?.capabilities?.includes('ocgo-usage') === true
+  const [usage, setUsage] = useState<OcgoUsage | null>(null)
+  useEffect(() => {
+    if (!known) { setUsage(null); return }
+    let live = true
+    const read = () => { void call('ocgo-usage').then(next => { if (live) setUsage(next as OcgoUsage) }).catch(() => {}) }
+    read()
+    const timer = setInterval(read, 60_000)
+    return () => { live = false; clearInterval(timer) }
+  }, [call, known])
+  const line = usageLine(usage)
+  const channel = path === null ? (online ? t('Connected') : t('Not connected')) : path.kind === 'lan' ? t('LAN') : t('Relay')
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={t('Connection & diagnostics')} onPress={onPress}
+      style={({ pressed }) => [styles.linkRow, { borderTopColor: p.line, backgroundColor: pressed ? p.hover : 'transparent' }]}>
+      <View style={[styles.linkDot, { backgroundColor: online ? (path?.kind === 'lan' ? p.accent : p.ink3) : p.danger }]} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={[typeScale.caption, { color: p.ink2 }]}>{channel}</Text>
+        <Text numberOfLines={1} style={[typeScale.caption, { color: p.ink3, marginTop: 1 }]}>{line ?? (known ? t('Usage unavailable') : t('This computer shows no usage'))}</Text>
+      </View>
+    </Pressable>
   )
 }
 
@@ -268,6 +301,7 @@ function SettingsSheet() {
         <SettingsStack.Screen name="NotificationsSettings" component={NotificationsSettings} />
         <SettingsStack.Screen name="AppUpdate" component={AppUpdate} />
         <SettingsStack.Screen name="Computers" component={Computers} />
+        <SettingsStack.Screen name="Diagnostics" component={Diagnostics} />
         <SettingsStack.Screen name="Secrets" component={Secrets} />
         <SettingsStack.Screen name="Providers" component={Providers} />
         <SettingsStack.Screen name="Connectors" component={Connectors} />
@@ -449,6 +483,8 @@ const styles = StyleSheet.create({
   needsRow: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 4, borderRadius: 10, paddingHorizontal: 12, height: 44 },
   badge: { minWidth: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   foot: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingTop: 8 },
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 12, paddingHorizontal: 6, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  linkDot: { width: 7, height: 7, borderRadius: 4 },
   drawerHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingBottom: 10 },
   round: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 8, borderRadius: 10, paddingHorizontal: 10, height: 36 },

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BackHandler, Pressable, StyleSheet, View } from 'react-native'
+import { BackHandler, Keyboard, Pressable, StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated'
 import { ErrorBoundary } from '../ui/error-boundary.tsx'
@@ -41,7 +41,8 @@ export function Drawer({ width, edgeEnabled = true, backOpens = true, content, c
     }
   }, [reduced, x])
 
-  const open = useCallback(() => snapTo(0), [snapTo])
+  // The panel covers the composer, so an open keyboard would sit over its content.
+  const open = useCallback(() => { Keyboard.dismiss(); snapTo(0) }, [snapTo])
   const close = useCallback(() => snapTo(-width), [snapTo, width])
 
   useEffect(() => {
@@ -54,11 +55,12 @@ export function Drawer({ width, edgeEnabled = true, backOpens = true, content, c
 
   const edgePan = useMemo(() => Gesture.Pan()
     .enabled(!shown && edgeEnabled)
-    // A deliberate horizontal move activates; anything more vertical fails, so an ordinary
-    // list scroll never turns into a drawer pull.
-    .activeOffsetX(20)
-    .failOffsetX(-8)
-    .failOffsetY([-30, 30])
+    // A deliberate horizontal move activates. A small leftward drift before the pull is
+    // allowed instead of failing the gesture: a finger that starts a right swipe with a
+    // wobble used to die here, which read as a drawer that never opens. The vertical
+    // window is what keeps an ordinary list scroll from turning into a pull.
+    .activeOffsetX([-8, 12])
+    .failOffsetY([-40, 40])
     .onTouchesDown((e, manager) => {
       // Where the touch starts no longer matters: a right swipe anywhere on the root chat
       // opens the drawer, the way the AIHUB client behaves. Only the finger count is checked.
@@ -69,6 +71,7 @@ export function Drawer({ width, edgeEnabled = true, backOpens = true, content, c
     .onUpdate(e => { x.value = Math.min(0, Math.max(-width, -width + e.translationX)) })
     .onEnd(e => {
       const passed = e.translationX >= Math.min(40, width * 0.3) || e.velocityX > 350
+      if (passed) runOnJS(Keyboard.dismiss)()
       runOnJS(snapTo)(passed ? 0 : -width)
     }),
   [shown, edgeEnabled, width, snapTo, x])

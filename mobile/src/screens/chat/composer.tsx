@@ -57,6 +57,12 @@ export function Composer({ chatKey, name, running, canStop, canAttach, mention, 
   const everyone = t('Everyone here')
   const typed = mentionQuery(text)
   const rows = menu || mention === undefined || typed === null ? [] : mentionRows(mention, typed.query, everyone).slice(0, MENTION_ROWS)
+  // The menu's "@" lands where a typed one would: the picker only opens on "@" that
+  // starts a word, so a draft ending in other text gets the space it needs first.
+  const mentionFromMenu = () => {
+    const next = text === '' || /\s$/.test(text) ? `${text}@` : `${text} @`
+    changeText(next)
+  }
   const pickMention = (insert: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
     changeText(applyMention(text, insert))
@@ -69,9 +75,11 @@ export function Composer({ chatKey, name, running, canStop, canAttach, mention, 
     changeText(''); setPhotos([])
     void onSend(draft, sending)
   }
-  const pick = async () => {
+  const pick = async (from: 'library' | 'camera' = 'library') => {
     setPickError(null)
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 0, quality: 1, orderedSelection: true })
+    const result = from === 'camera'
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 0, quality: 1, orderedSelection: true })
     if (result.canceled || result.assets.length === 0) return
     setPreparing(true)
     try {
@@ -89,12 +97,17 @@ export function Composer({ chatKey, name, running, canStop, canAttach, mention, 
       {menuAbove && menu ? (
         <View style={[styles.panel, { backgroundColor: p.card, borderColor: p.line2 }]}>
           {canAttach ? (
-            <Pressable accessibilityRole="button" onPress={() => { setMenu(false); void pick() }} style={styles.panelRow}>
+            <Pressable accessibilityRole="button" onPress={() => { setMenu(false); void pick('library') }} style={styles.panelRow}>
               <Text style={[typeScale.settingsRow, { color: p.ink }]}>{t('Add photos')}</Text>
             </Pressable>
           ) : null}
+          {canAttach ? (
+            <Pressable accessibilityRole="button" onPress={() => { setMenu(false); void pick('camera') }} style={styles.panelRow}>
+              <Text style={[typeScale.settingsRow, { color: p.ink }]}>{t('Take a photo')}</Text>
+            </Pressable>
+          ) : null}
           {mention !== undefined ? (
-            <Pressable accessibilityRole="button" onPress={() => { setMenu(false); pickMention('@') }} style={styles.panelRow}>
+            <Pressable accessibilityRole="button" onPress={() => { setMenu(false); mentionFromMenu() }} style={styles.panelRow}>
               <Text style={[typeScale.settingsRow, { color: p.ink }]}>{t('Mention a Bot')}</Text>
             </Pressable>
           ) : null}

@@ -27,6 +27,7 @@ import { Composer, type Photo } from './chat/composer.tsx'
 import { usageLine, type OcgoUsage } from '../team/ocgo-usage.ts'
 import { downloadLabel, percentOf, type DownloadProgress } from '../team/download-progress.ts'
 import { readableError } from '../team/connection-info.ts'
+import { argNames, failureCode, failureLine, noteFailure } from '../team/diagnostics.ts'
 import { DocumentView } from './chat/document-view'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
@@ -226,10 +227,13 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       }
     } catch (failure) {
       if (generation.current !== gen) return
-      const code = (failure as { code?: string })?.code
+      const code = failureCode(failure)
       if (code === 'bot/not-found') { setGone(true); onMissing?.() }
       // Offline is the link's state, not this chat's; the reconnect refreshes.
-      else if (code !== 'link/offline') setLoadError(readableError(failure instanceof Error ? failure.message : String(failure)))
+      else if (code !== 'link/offline') {
+        noteFailure({ method: 'chat', args: argNames({ id, kind }), code, message: failureLine(failure) })
+        setLoadError(readableError(failureLine(failure)))
+      }
     } finally {
       reading.current = false
       // The latest refresh, not this closure's: the chat may have changed meanwhile.
@@ -489,7 +493,8 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       if (key === latestKey.current) void latest.current(generation.current)
     } catch (failure) {
       mark('failed')
-      if (key === latestKey.current) setLoadError(readableError(failure instanceof Error ? failure.message : String(failure)))
+      noteFailure({ method: 'send', args: argNames({ sessionId: entry.sessionId, agentId: entry.agentId }), code: failureCode(failure), message: failureLine(failure) })
+      if (key === latestKey.current) setLoadError(readableError(failureLine(failure)))
     }
   }, [call])
   const latestKey = useRef(chatKey)
@@ -725,7 +730,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       ) : null}
       <OcgoChip p={p} />
       <Composer key={chatKey} chatKey={chatKey} name={bot?.name ?? (room && roomTitle(room)) ?? agent?.name ?? ''} running={running} canStop={canStop} canAttach={hello?.capabilities?.includes('send-images') === true}
-        mention={agent === undefined ? { bots: team?.bots ?? [], ...(room === undefined ? {} : { room }), ...(bot === undefined ? {} : { selfId: bot.id }) } : undefined}
+        mention={{ bots: team?.bots ?? [], ...(room === undefined ? {} : { room }), ...(bot === undefined ? {} : { selfId: bot.id }) }}
         sends={sends} onSend={send} onStop={stop} p={p} />
       <Actions visible={menuText !== null} text={menuText ?? ''} p={p}
         onClose={() => setMenuText(null)}

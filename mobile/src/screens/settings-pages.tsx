@@ -6,6 +6,7 @@ import { confirmDanger, Sheet, SheetHeader, useInSheet } from '../nav/sheet.tsx'
 import * as Clipboard from 'expo-clipboard'
 import { connectorActionOf, connectorRows, type ConnectorPending, type ConnectorRow } from '../team/connectors.ts'
 import { capabilityStatusFor, capabilityStatusText, unapprovedCapabilitiesFor } from '../team/capabilities.ts'
+import { clearFailures, recentFailures, subscribeFailures } from '../team/diagnostics.ts'
 import { useTeam } from '../team/context.tsx'
 import { useAppUpdate } from '../team/app-update-store.ts'
 import { currentAppVersion } from '../team/app-version.ts'
@@ -793,6 +794,52 @@ export function About({ navigation }: any) {
         </Section>
       </ScrollView>
       <ReleaseNotesModal host="manual" />
+    </Screen>
+  )
+}
+
+// What the phone asked the computer for, and what the computer answered with. The
+// readable line in a chat hides the code; this page keeps it, because a failure nobody
+// can name is a failure nobody can fix. The computer's own build is here too: a
+// capability it does not advertise is why a row elsewhere in Settings is missing.
+export function Diagnostics({ navigation }: any) {
+  const { p } = useTheme()
+  const { hello, computer, online, error } = useTeam()
+  const [records, setRecords] = useState(() => recentFailures())
+  useEffect(() => subscribeFailures(() => setRecords(recentFailures())), [])
+  const caps = hello?.capabilities ?? []
+  const plugin = (hello as { plugin?: { name?: string; version?: string } } | null)?.plugin
+  const supports = (name: string) => (caps.includes(name) ? t('Yes') : t('No'))
+  const copy = () => void Clipboard.setStringAsync(JSON.stringify({ computer: computer?.hostDeviceId ?? null, plugin: plugin ?? null, capabilities: caps, failures: records }, null, 2))
+  return (
+    <Screen>
+      <Back title={t('Diagnostics')} onBack={() => navigation.goBack()} />
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+        <Section label={t('Computer')}>
+          <Row label={t('Name')} value={computer?.name ?? t('None')} />
+          <Row label={t('Program')} value={plugin === undefined ? t('Unknown') : `${plugin.name ?? ''} ${plugin.version ?? ''}`.trim()} />
+          <Row label={t('Link')} value={online ? t('Connected') : t('Not connected')} />
+          {error ? <Row label={t('Last link error')} hint={String(error)} /> : null}
+        </Section>
+        <Section label={t('This computer supports')}>
+          <Row label={t('LAN link')} value={supports('lan-link')} />
+          <Row label={t('Usage readout')} value={supports('ocgo-usage')} />
+          <Row label={t('File download')} value={supports('file-download-chunks')} />
+        </Section>
+        <Section label={t('Recent failures')}>
+          {records.length === 0 ? <Row label={t('Nothing recorded')} /> : null}
+          {records.map(record => (
+            <Row key={`${record.at}-${record.method}`}
+              label={`${new Date(record.at).toLocaleTimeString()} · ${record.method}${record.args === undefined ? '' : `(${record.args})`}`}
+              hint={record.code === undefined ? record.message : `${record.code}: ${record.message}`} />
+          ))}
+        </Section>
+        <Section label={t('Actions')}>
+          <Row label={t('Copy the report')} onPress={copy} />
+          <Row label={t('Clear the list')} onPress={() => { clearFailures(); setRecords([]) }} />
+        </Section>
+        <Text style={[typeScale.caption, { color: p.ink3, paddingHorizontal: 18, marginTop: 10 }]}>{t('Copied reports hold no message text, only the request names and the computer answer.')}</Text>
+      </ScrollView>
     </Screen>
   )
 }

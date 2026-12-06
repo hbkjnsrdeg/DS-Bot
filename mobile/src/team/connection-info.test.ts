@@ -20,3 +20,10 @@ test('a validation failure becomes something to do about it', () => {
   assert.equal(readableError('This file is no longer available'), 'This file is no longer available')
   assert.equal(readableError(''), '')
 })
+
+test('another rejected request keeps the computer own words', () => {
+  // Only a page cursor means the computer build is behind; a bare bad request must
+  // reach the reader, or the reason for a failure disappears behind advice.
+  assert.equal(readableError('gateway/bad-request'), 'gateway/bad-request')
+  assert.match(readableError('session/not-found: no such session'), /no longer on the computer/)
+})

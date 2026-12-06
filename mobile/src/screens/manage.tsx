@@ -1235,6 +1235,9 @@ function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; 
   // addresses a phone can dial, which fill the field above.
   const toggleLan = async () => {
     const next = computer.lanEnabled !== true
+    // A computer that does not listen answers nothing: switching on would only claim a
+    // local path that cannot exist, so the row says so instead.
+    if (next && !listens) { setError(t('This computer does not listen on the LAN yet')); return }
     const answer = await call('lan-link', { on: next }).catch(() => null) as { addresses?: string[] } | null
     const fromHost = answer?.addresses ?? []
     const merged = [...new Set([...fromHost, ...lanList()])].filter(url => privateWsUrl(url))
@@ -1244,11 +1247,13 @@ function ConnectionFields({ computer, onSaved, p }: { computer: StoredComputer; 
   return (
     <Section label={t('Connection')}>
       <View style={styles.row}>
+        <Text style={[typeScale.small, { color: p.ink3, width: 96 }]}>{t('Relay')}</Text>
         <TextInput style={[typeScale.settingsRow, { color: p.ink, flex: 1 }]} value={relay} onChangeText={setRelay}
           onEndEditing={() => { if (relay.trim() !== computer.server) save({ server: relay.trim() }) }}
           placeholder="wss://relay.dsbot.app/v1/link" placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} accessibilityLabel={t('Relay address')} />
       </View>
       <View style={styles.row}>
+        <Text style={[typeScale.small, { color: p.ink3, width: 96 }]}>{t('LAN')}</Text>
         <TextInput style={[typeScale.settingsRow, { color: p.ink, flex: 1 }]} value={lan} onChangeText={setLan}
           onEndEditing={() => save({ lanServers: lanList() })}
           placeholder={t('LAN address, like ws://192.168.1.9:8787/v1/link')} placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} multiline accessibilityLabel={t('LAN address')} />
